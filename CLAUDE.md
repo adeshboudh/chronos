@@ -4,9 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository State
 
-Chronos is **pre-code / greenfield**: the repository currently contains only the product vision document — no source code, build system, tests, or git history yet. There are no build/lint/test commands; add a Commands section here when the project is scaffolded.
+Chronos is **pre-code**: the repository contains the product vision, the system design doc, and this file — no source code, build system, or tests yet. There are no build/lint/test commands; add a Commands section here when the project is scaffolded.
 
-The canonical specification is `docs/chronos_vision.md` (v0.3). All architecture, design, and engineering decisions must trace back to it. Consult it before design decisions; when a decision changes the spec, update the doc and its changelog (§18).
+Two canonical documents, in order of authority:
+
+1. `docs/chronos_vision.md` (v0.3) — product vision; all decisions trace back to it. When a decision changes the spec, update the doc and its changelog (§18).
+2. `docs/chronos_system_design.md` (v0.1) — engineering design for all of v1: module map, data/index layers, the 14-command API contract, frontend architecture, testing strategy, milestone mapping (SD-12), and explicit deviations from the vision (SD-13). Implementation follows this doc; read it before writing any code.
 
 ## What Chronos Is
 
