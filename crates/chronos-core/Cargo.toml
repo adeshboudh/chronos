@@ -1,0 +1,14 @@
+[package]
+name = "chronos-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { workspace = true }
+serde_yaml_ng = { workspace = true }
+thiserror = { workspace = true }
+deunicode = { workspace = true }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
