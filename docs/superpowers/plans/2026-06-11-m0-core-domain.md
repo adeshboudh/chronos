@@ -47,7 +47,7 @@ Responsibilities: `edtf.rs` knows nothing about nodes; `model.rs` knows nothing 
 
 ```toml
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["crates/chronos-core"]
 
 [workspace.dependencies]
