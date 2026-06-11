@@ -3,15 +3,25 @@ use serde::{Deserialize, Serialize};
 /// SD-5.4 problem codes. `E_*` are errors, `W_*` warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProblemCode {
+    #[serde(rename = "E_YAML_PARSE")]
     YamlParse,
+    #[serde(rename = "E_KIND")]
     Kind,
+    #[serde(rename = "E_FIELD")]
     Field,
+    #[serde(rename = "E_DATE_INVARIANT")]
     DateInvariant,
+    #[serde(rename = "E_EDTF")]
     Edtf,
+    #[serde(rename = "E_RELATION_KIND")]
     RelationKind,
+    #[serde(rename = "E_DUP_DIRECTION")]
     DupDirection,
+    #[serde(rename = "E_LINK_DANGLING")]
     LinkDangling,
+    #[serde(rename = "E_SLUG_DUP")]
     SlugDup,
+    #[serde(rename = "W_ASSET_MISSING")]
     AssetMissing,
 }
 
@@ -49,6 +59,8 @@ impl ProblemCode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     pub code: ProblemCode,
+    /// Denormalized copy of `code.severity()` (filled by `Problem::new`);
+    /// never set independently.
     pub severity: Severity,
     pub message: String,
     /// Vault-relative path, e.g. "events/chatgpt-launch.md".
@@ -92,5 +104,27 @@ mod tests {
         let p = Problem::new(ProblemCode::Field, "events/x.md", Some("x"), "missing title");
         assert_eq!(p.severity, Severity::Error);
         assert_eq!(p.node_id.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn serde_uses_wire_strings() {
+        let p = Problem::new(ProblemCode::YamlParse, "events/x.md", None, "m");
+        let yaml = serde_yaml_ng::to_string(&p).unwrap();
+        assert!(yaml.contains("E_YAML_PARSE"), "{yaml}");
+        let back: Problem = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back, p);
+    }
+
+    #[test]
+    fn serde_matches_as_str_for_every_code() {
+        use ProblemCode::*;
+        for code in [
+            YamlParse, Kind, Field, DateInvariant, Edtf, RelationKind,
+            DupDirection, LinkDangling, SlugDup, AssetMissing,
+        ] {
+            let s = serde_yaml_ng::to_string(&code).unwrap();
+            assert_eq!(s.trim(), code.as_str());
+            assert_eq!(Problem::new(code, "f", None, "m").severity, code.severity());
+        }
     }
 }
