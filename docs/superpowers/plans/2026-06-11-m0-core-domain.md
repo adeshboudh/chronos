@@ -107,6 +107,11 @@ git commit -m "build: cargo workspace with chronos-core crate"
 
 ### Task 2: Problem type and codes
 
+> **Amended post-review (commit f7b0f3b):** every `ProblemCode` variant carries
+> `#[serde(rename = "...")]` matching `as_str()` (wire strings `E_*`/`W_*` go to
+> SQLite/IPC, not Rust variant names); the `severity` field is documented as a
+> denormalized copy of `code.severity()`; two serde tests added (4 total).
+
 **Files:**
 - Create: `crates/chronos-core/src/problem.rs`
 - Modify: `crates/chronos-core/src/lib.rs` (add `pub mod problem;`)
