@@ -32,6 +32,151 @@ pub(crate) fn last_day_of_month(year: i32, month: u32) -> u32 {
     }
 }
 
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Precision {
+    Day,
+    Month,
+    Year,
+    Decade,
+    Century,
+}
+
+impl Precision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Precision::Day => "day",
+            Precision::Month => "month",
+            Precision::Year => "year",
+            Precision::Decade => "decade",
+            Precision::Century => "century",
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum EdtfError {
+    #[error("empty date string")]
+    Empty,
+    #[error("unsupported or malformed EDTF date: {0:?}")]
+    Malformed(String),
+}
+
+/// A parsed EDTF-subset date. Always carries its full covered span in
+/// days-from-epoch; a day-precision date has span_start == span_end (SD-5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edtf {
+    raw: String,
+    year: i32, // astronomical; for decade/century: first covered year
+    month: Option<u32>,
+    day: Option<u32>,
+    precision: Precision,
+    circa: bool,
+    span_start: i64,
+    span_end: i64,
+}
+
+impl Edtf {
+    pub fn raw(&self) -> &str {
+        &self.raw
+    }
+    pub fn precision(&self) -> Precision {
+        self.precision
+    }
+    pub fn circa(&self) -> bool {
+        self.circa
+    }
+    pub fn span_start(&self) -> i64 {
+        self.span_start
+    }
+    pub fn span_end(&self) -> i64 {
+        self.span_end
+    }
+
+    pub fn parse(input: &str) -> Result<Edtf, EdtfError> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err(EdtfError::Empty);
+        }
+        let (s, circa) = match trimmed.strip_suffix('~') {
+            Some(rest) => (rest, true),
+            None => (trimmed, false),
+        };
+        let malformed = || EdtfError::Malformed(input.to_string());
+
+        let (negative, body) = match s.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, s),
+        };
+        let parts: Vec<&str> = body.split('-').collect();
+        if parts.len() > 3 || parts[0].len() != 4 || !all_digits(parts[0]) {
+            return Err(malformed());
+        }
+        let mut year: i32 = parts[0].parse().map_err(|_| malformed())?;
+        if negative {
+            year = -year;
+        }
+
+        let month: Option<u32> = match parts.get(1) {
+            None => None,
+            Some(p) if p.len() == 2 && all_digits(p) => Some(p.parse().unwrap()),
+            Some(_) => return Err(malformed()),
+        };
+        if let Some(m) = month {
+            if !(1..=12).contains(&m) {
+                return Err(malformed());
+            }
+        }
+
+        let day: Option<u32> = match parts.get(2) {
+            None => None,
+            Some(p) if p.len() == 2 && all_digits(p) => Some(p.parse().unwrap()),
+            Some(_) => return Err(malformed()),
+        };
+        if let Some(d) = day {
+            let m = month.expect("split order guarantees month before day");
+            if d < 1 || d > last_day_of_month(year, m) {
+                return Err(malformed());
+            }
+        }
+
+        let (precision, span_start, span_end) = match (month, day) {
+            (None, None) => (
+                Precision::Year,
+                days_from_epoch(year, 1, 1),
+                days_from_epoch(year, 12, 31),
+            ),
+            (Some(m), None) => (
+                Precision::Month,
+                days_from_epoch(year, m, 1),
+                days_from_epoch(year, m, last_day_of_month(year, m)),
+            ),
+            (Some(m), Some(d)) => {
+                let x = days_from_epoch(year, m, d);
+                (Precision::Day, x, x)
+            }
+            (None, Some(_)) => unreachable!("day cannot parse without month"),
+        };
+
+        Ok(Edtf {
+            raw: trimmed.to_string(),
+            year,
+            month,
+            day,
+            precision,
+            circa,
+            span_start,
+            span_end,
+        })
+    }
+}
+
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +210,61 @@ mod tests {
         assert_eq!(last_day_of_month(1900, 2), 28);
         assert_eq!(last_day_of_month(1962, 12), 31);
         assert_eq!(last_day_of_month(1991, 7), 31);
+    }
+
+    #[test]
+    fn parse_day() {
+        let e = Edtf::parse("1947-08-15").unwrap();
+        assert_eq!(e.precision(), Precision::Day);
+        assert_eq!(e.span_start(), -8_175);
+        assert_eq!(e.span_end(), -8_175);
+        assert!(!e.circa());
+        assert_eq!(e.raw(), "1947-08-15");
+    }
+
+    #[test]
+    fn parse_month_spans_whole_month() {
+        let e = Edtf::parse("1991-07").unwrap();
+        assert_eq!(e.precision(), Precision::Month);
+        assert_eq!(e.span_start(), 7_851);  // 1991-07-01
+        assert_eq!(e.span_end(), 7_881);    // 1991-07-31
+    }
+
+    #[test]
+    fn parse_year_spans_whole_year() {
+        let e = Edtf::parse("1962").unwrap();
+        assert_eq!(e.precision(), Precision::Year);
+        assert_eq!(e.span_start(), -2_922); // 1962-01-01
+        assert_eq!(e.span_end(), -2_558);   // 1962-12-31
+    }
+
+    #[test]
+    fn parse_bce_year() {
+        let e = Edtf::parse("-2599").unwrap();
+        assert_eq!(e.precision(), Precision::Year);
+        assert_eq!(e.span_start(), -1_668_793);
+        assert_eq!(e.span_end(), -1_668_429);
+    }
+
+    #[test]
+    fn parse_zero_padded_year() {
+        let e = Edtf::parse("0044").unwrap();
+        assert_eq!(e.precision(), Precision::Year);
+        assert_eq!(e.raw(), "0044");
+    }
+
+    #[test]
+    fn rejects_malformed() {
+        for bad in ["", "  ", "62", "19620", "1962-13", "1962-00", "1962-02-30",
+                    "1900-02-29", "15-08-1947", "1962-1", "abcd", "1962-07-1"] {
+            assert!(Edtf::parse(bad).is_err(), "should reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn leap_day_valid_only_in_leap_years() {
+        assert!(Edtf::parse("2024-02-29").is_ok());
+        assert!(Edtf::parse("2023-02-29").is_err());
     }
 
     proptest::proptest! {
