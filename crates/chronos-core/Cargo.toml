@@ -8,7 +8,7 @@ serde = { workspace = true }
 serde_yaml_ng = { workspace = true }
 thiserror = { workspace = true }
 deunicode = { workspace = true }
+tempfile = "3"
 
 [dev-dependencies]
 proptest = "1"
-tempfile = "3"

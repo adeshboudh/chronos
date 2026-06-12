@@ -7,7 +7,8 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Kind;
+use crate::frontmatter::{parse_node, serialize_node, ParseOutcome};
+use crate::model::{Kind, Node};
 
 pub const KIND_DIRS: [Kind; 5] = [
     Kind::Event,
@@ -118,6 +119,51 @@ impl Vault {
         }
         Ok(out)
     }
+
+    pub fn read_node(&self, entry: &ScanEntry) -> io::Result<ParseOutcome> {
+        let content = fs::read_to_string(&entry.path)?;
+        Ok(parse_node(&entry.id, &entry.rel_path, &content))
+    }
+
+    /// Atomic write (SD-5.5): temp file in the same directory, then rename.
+    pub fn write_node(&self, node: &Node) -> io::Result<PathBuf> {
+        use std::io::Write;
+        let dir = self.root.join(node.kind().dir());
+        fs::create_dir_all(&dir)?;
+        let target = dir.join(format!("{}.md", node.id()));
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        tmp.write_all(serialize_node(node).as_bytes())?;
+        tmp.flush()?;
+        tmp.persist(&target).map_err(|e| e.error)?;
+        Ok(target)
+    }
+
+    pub fn delete_node(&self, kind: Kind, id: &str) -> io::Result<()> {
+        fs::remove_file(self.root.join(kind.dir()).join(format!("{id}.md")))
+    }
+
+    /// Copy a foreign file into assets/ (§5.2); returns the vault-relative path.
+    pub fn attach_asset(&self, src: &Path) -> io::Result<String> {
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "source has no filename"))?;
+        let assets = self.root.join("assets");
+        fs::create_dir_all(&assets)?;
+
+        let (stem, ext) = match name.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+            _ => (name.to_string(), String::new()),
+        };
+        let mut candidate = name.to_string();
+        let mut n = 2u32;
+        while assets.join(&candidate).exists() {
+            candidate = format!("{stem}-{n}{ext}");
+            n += 1;
+        }
+        fs::copy(src, assets.join(&candidate))?;
+        Ok(format!("assets/{candidate}"))
+    }
 }
 
 #[cfg(test)]
@@ -167,5 +213,86 @@ mod tests {
         let vault = Vault::init(dir.path()).unwrap();
         std::fs::remove_dir(dir.path().join("claims")).unwrap();
         assert!(vault.scan().unwrap().iter().all(|e| e.kind_dir != Kind::Claim));
+    }
+
+    use crate::model::Node;
+
+    fn sample_vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        (dir, vault)
+    }
+
+    #[test]
+    fn read_node_parses_and_flags() {
+        let (dir, vault) = sample_vault();
+        std::fs::write(
+            dir.path().join("events/ok.md"),
+            "---\nkind: event\ntitle: OK\ndate: 1962\n---\nbody\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("events/broken.md"), "no frontmatter").unwrap();
+
+        let entries = vault.scan().unwrap();
+        let ok = entries.iter().find(|e| e.id == "ok").unwrap();
+        let broken = entries.iter().find(|e| e.id == "broken").unwrap();
+
+        let out = vault.read_node(ok).unwrap();
+        assert!(out.node.is_some() && out.problems.is_empty());
+
+        let out = vault.read_node(broken).unwrap();
+        assert!(out.node.is_none());
+        assert_eq!(out.problems.len(), 1);
+        assert_eq!(out.problems[0].file_path, "events/broken.md");
+    }
+
+    #[test]
+    fn write_node_is_atomic_and_round_trips() {
+        let (dir, vault) = sample_vault();
+        let content = "---\nkind: concept\nname: Scaling\ntags: [ai]\n---\nBody.\n";
+        let node = crate::frontmatter::parse_node("scaling", "concepts/scaling.md", content)
+            .node
+            .unwrap();
+
+        let path = vault.write_node(&node).unwrap();
+        assert_eq!(path, dir.path().join("concepts/scaling.md"));
+
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("concepts"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name() != "scaling.md")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        let entries = vault.scan().unwrap();
+        let entry = entries.iter().find(|e| e.id == "scaling").unwrap();
+        let reread = vault.read_node(entry).unwrap().node.unwrap();
+        assert_eq!(node, reread);
+    }
+
+    #[test]
+    fn delete_node_removes_file() {
+        let (dir, vault) = sample_vault();
+        std::fs::write(
+            dir.path().join("concepts/x.md"),
+            "---\nkind: concept\nname: X\n---\n",
+        )
+        .unwrap();
+        vault.delete_node(Kind::Concept, "x").unwrap();
+        assert!(!dir.path().join("concepts/x.md").exists());
+        assert!(vault.delete_node(Kind::Concept, "x").is_err(), "double delete errors");
+    }
+
+    #[test]
+    fn attach_asset_copies_with_collision_suffix() {
+        let (dir, vault) = sample_vault();
+        let src_dir = tempfile::tempdir().unwrap();
+        let src = src_dir.path().join("paper.pdf");
+        std::fs::write(&src, b"pdf bytes").unwrap();
+
+        assert_eq!(vault.attach_asset(&src).unwrap(), "assets/paper.pdf");
+        assert_eq!(vault.attach_asset(&src).unwrap(), "assets/paper-2.pdf");
+        assert_eq!(vault.attach_asset(&src).unwrap(), "assets/paper-3.pdf");
+        assert!(dir.path().join("assets/paper-2.pdf").exists());
     }
 }
