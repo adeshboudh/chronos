@@ -5,3 +5,4 @@ pub mod edtf;
 pub mod frontmatter;
 pub mod model;
 pub mod problem;
+pub mod validate;
