@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::frontmatter::{parse_node, serialize_node, ParseOutcome};
+use crate::frontmatter::{ParseOutcome, parse_node, serialize_node};
 use crate::model::{Kind, Node};
 
 pub const KIND_DIRS: [Kind; 5] = [
@@ -49,7 +49,10 @@ impl Vault {
         if !root.join(".vault").is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("{} is not a Chronos vault (.vault/ missing)", root.display()),
+                format!(
+                    "{} is not a Chronos vault (.vault/ missing)",
+                    root.display()
+                ),
             ));
         }
         Ok(Vault { root })
@@ -65,7 +68,10 @@ impl Vault {
         fs::create_dir_all(root.join(".vault"))?;
         let cfg_path = root.join(".vault/config.yaml");
         if !cfg_path.exists() {
-            let cfg = VaultConfig { schema_version: 1, name: None };
+            let cfg = VaultConfig {
+                schema_version: 1,
+                name: None,
+            };
             let yaml = serde_yaml_ng::to_string(&cfg)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             fs::write(&cfg_path, yaml)?;
@@ -174,7 +180,15 @@ mod tests {
     fn init_creates_layout_and_config() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
-        for d in ["events", "documents", "entities", "concepts", "claims", "assets", ".vault"] {
+        for d in [
+            "events",
+            "documents",
+            "entities",
+            "concepts",
+            "claims",
+            "assets",
+            ".vault",
+        ] {
             assert!(dir.path().join(d).is_dir(), "missing {d}");
         }
         let cfg = vault.config().unwrap();
@@ -184,7 +198,10 @@ mod tests {
     #[test]
     fn open_requires_vault_marker() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(Vault::open(dir.path()).is_err(), "no .vault/ => not a vault");
+        assert!(
+            Vault::open(dir.path()).is_err(),
+            "no .vault/ => not a vault"
+        );
         Vault::init(dir.path()).unwrap();
         assert!(Vault::open(dir.path()).is_ok());
     }
@@ -201,8 +218,14 @@ mod tests {
 
         let mut entries = vault.scan().unwrap();
         entries.sort_by(|a, b| a.id.cmp(&b.id));
-        let ids: Vec<(&str, Kind)> = entries.iter().map(|e| (e.id.as_str(), e.kind_dir)).collect();
-        assert_eq!(ids, vec![("chatgpt-launch", Kind::Event), ("openai", Kind::Entity)]);
+        let ids: Vec<(&str, Kind)> = entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.kind_dir))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![("chatgpt-launch", Kind::Event), ("openai", Kind::Entity)]
+        );
         assert_eq!(entries[0].rel_path, "events/chatgpt-launch.md");
         assert!(entries[0].mtime > 0);
     }
@@ -212,10 +235,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         std::fs::remove_dir(dir.path().join("claims")).unwrap();
-        assert!(vault.scan().unwrap().iter().all(|e| e.kind_dir != Kind::Claim));
+        assert!(
+            vault
+                .scan()
+                .unwrap()
+                .iter()
+                .all(|e| e.kind_dir != Kind::Claim)
+        );
     }
-
-    use crate::model::Node;
 
     fn sample_vault() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
@@ -280,7 +307,10 @@ mod tests {
         .unwrap();
         vault.delete_node(Kind::Concept, "x").unwrap();
         assert!(!dir.path().join("concepts/x.md").exists());
-        assert!(vault.delete_node(Kind::Concept, "x").is_err(), "double delete errors");
+        assert!(
+            vault.delete_node(Kind::Concept, "x").is_err(),
+            "double delete errors"
+        );
     }
 
     #[test]

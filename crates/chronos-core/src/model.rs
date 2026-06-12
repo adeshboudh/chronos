@@ -140,6 +140,17 @@ pub enum Confidence {
     Speculative,
 }
 
+impl Confidence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Confidence::Established => "established",
+            Confidence::Likely => "likely",
+            Confidence::Disputed => "disputed",
+            Confidence::Speculative => "speculative",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EntityType {
@@ -151,6 +162,19 @@ pub enum EntityType {
     Institution,
 }
 
+impl EntityType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EntityType::Person => "person",
+            EntityType::Org => "org",
+            EntityType::Place => "place",
+            EntityType::Product => "product",
+            EntityType::Party => "party",
+            EntityType::Institution => "institution",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClaimStatus {
@@ -158,6 +182,17 @@ pub enum ClaimStatus {
     Supported,
     Contested,
     Refuted,
+}
+
+impl ClaimStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClaimStatus::Open => "open",
+            ClaimStatus::Supported => "supported",
+            ClaimStatus::Contested => "contested",
+            ClaimStatus::Refuted => "refuted",
+        }
+    }
 }
 
 /// Typed, annotated edge (§5.6). Field order is the canonical frontmatter order.
@@ -322,6 +357,16 @@ impl Node {
             Node::Claim(n) => &n.body,
         }
     }
+
+    pub fn tags(&self) -> &[String] {
+        match self {
+            Node::Event(n) => &n.tags,
+            Node::Document(n) => &n.tags,
+            Node::Entity(n) => &n.tags,
+            Node::Concept(n) => &n.tags,
+            Node::Claim(n) => &n.tags,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -428,5 +473,28 @@ mod tests {
         assert_eq!(n.kind(), Kind::Concept);
         assert_eq!(n.id(), "transformer-architecture");
         assert_eq!(n.title(), "Transformer architecture");
+    }
+
+    #[test]
+    fn node_tags_accessor() {
+        let n = Node::Concept(Concept {
+            id: "x".into(),
+            name: "X".into(),
+            tags: vec!["ai".into(), "history".into()],
+            links: vec![],
+            body: String::new(),
+            extra: Default::default(),
+        });
+        assert_eq!(n.tags(), &["ai".to_string(), "history".to_string()]);
+    }
+
+    #[test]
+    fn enum_wire_strings() {
+        assert_eq!(Confidence::Established.as_str(), "established");
+        assert_eq!(Confidence::Speculative.as_str(), "speculative");
+        assert_eq!(EntityType::Org.as_str(), "org");
+        assert_eq!(EntityType::Institution.as_str(), "institution");
+        assert_eq!(ClaimStatus::Contested.as_str(), "contested");
+        assert_eq!(ClaimStatus::Open.as_str(), "open");
     }
 }

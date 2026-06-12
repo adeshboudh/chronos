@@ -158,10 +158,10 @@ impl Edtf {
             Some(p) if p.len() == 2 && all_digits(p) => Some(p.parse().unwrap()),
             Some(_) => return Err(malformed()),
         };
-        if let Some(m) = month {
-            if !(1..=12).contains(&m) {
-                return Err(malformed());
-            }
+        if let Some(m) = month
+            && !(1..=12).contains(&m)
+        {
+            return Err(malformed());
         }
 
         let day: Option<u32> = match parts.get(2) {
@@ -208,8 +208,7 @@ impl Edtf {
 }
 
 pub(crate) const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 fn format_year(y: i32) -> String {
@@ -324,10 +323,18 @@ fn month_from_name(token: &str) -> Option<u32> {
 
 fn full_month(short: &str) -> &'static str {
     match short {
-        "Jan" => "january", "Feb" => "february", "Mar" => "march",
-        "Apr" => "april", "May" => "may", "Jun" => "june",
-        "Jul" => "july", "Aug" => "august", "Sep" => "september",
-        "Oct" => "october", "Nov" => "november", "Dec" => "december",
+        "Jan" => "january",
+        "Feb" => "february",
+        "Mar" => "march",
+        "Apr" => "april",
+        "May" => "may",
+        "Jun" => "june",
+        "Jul" => "july",
+        "Aug" => "august",
+        "Sep" => "september",
+        "Oct" => "october",
+        "Nov" => "november",
+        "Dec" => "december",
         _ => unreachable!(),
     }
 }
@@ -356,15 +363,16 @@ fn parse_point(s: &str) -> Result<Edtf, EdtfError> {
     }
 
     // "1940s" / "1900s"
-    if let Some(stripped) = s.strip_suffix('s') {
-        if stripped.len() == 4 && all_digits(stripped) {
-            let canonical = if stripped.ends_with("00") {
-                format!("{}XX", &stripped[..2])
-            } else {
-                format!("{}X", &stripped[..3])
-            };
-            return with_circa(canonical, circa);
-        }
+    if let Some(stripped) = s.strip_suffix('s')
+        && stripped.len() == 4
+        && all_digits(stripped)
+    {
+        let canonical = if stripped.ends_with("00") {
+            format!("{}XX", &stripped[..2])
+        } else {
+            format!("{}X", &stripped[..3])
+        };
+        return with_circa(canonical, circa);
     }
 
     // "<year> AD" / "<year> CE"
@@ -372,9 +380,8 @@ fn parse_point(s: &str) -> Result<Edtf, EdtfError> {
         .iter()
         .find_map(|suf| {
             let l = s.to_ascii_lowercase();
-            l.strip_suffix(suf).and_then(|stem| {
-                stem.ends_with(' ').then(|| s[..stem.len()].trim())
-            })
+            l.strip_suffix(suf)
+                .and_then(|stem| stem.ends_with(' ').then(|| s[..stem.len()].trim()))
         })
         .unwrap_or(s);
     if all_digits(s2) && s2 != s {
@@ -459,8 +466,8 @@ mod tests {
     fn parse_month_spans_whole_month() {
         let e = Edtf::parse("1991-07").unwrap();
         assert_eq!(e.precision(), Precision::Month);
-        assert_eq!(e.span_start(), 7_851);  // 1991-07-01
-        assert_eq!(e.span_end(), 7_881);    // 1991-07-31
+        assert_eq!(e.span_start(), 7_851); // 1991-07-01
+        assert_eq!(e.span_end(), 7_881); // 1991-07-31
     }
 
     #[test]
@@ -468,7 +475,7 @@ mod tests {
         let e = Edtf::parse("1962").unwrap();
         assert_eq!(e.precision(), Precision::Year);
         assert_eq!(e.span_start(), -2_922); // 1962-01-01
-        assert_eq!(e.span_end(), -2_558);   // 1962-12-31
+        assert_eq!(e.span_end(), -2_558); // 1962-12-31
     }
 
     #[test]
@@ -488,8 +495,20 @@ mod tests {
 
     #[test]
     fn rejects_malformed() {
-        for bad in ["", "  ", "62", "19620", "1962-13", "1962-00", "1962-02-30",
-                    "1900-02-29", "15-08-1947", "1962-1", "abcd", "1962-07-1"] {
+        for bad in [
+            "",
+            "  ",
+            "62",
+            "19620",
+            "1962-13",
+            "1962-00",
+            "1962-02-30",
+            "1900-02-29",
+            "15-08-1947",
+            "1962-1",
+            "abcd",
+            "1962-07-1",
+        ] {
             assert!(Edtf::parse(bad).is_err(), "should reject {bad:?}");
         }
     }
@@ -505,7 +524,7 @@ mod tests {
         let e = Edtf::parse("194X").unwrap();
         assert_eq!(e.precision(), Precision::Decade);
         assert_eq!(e.span_start(), -10_958); // 1940-01-01
-        assert_eq!(e.span_end(), -7_306);    // 1949-12-31
+        assert_eq!(e.span_end(), -7_306); // 1949-12-31
     }
 
     #[test]
@@ -513,7 +532,7 @@ mod tests {
         let e = Edtf::parse("19XX").unwrap();
         assert_eq!(e.precision(), Precision::Century);
         assert_eq!(e.span_start(), -25_567); // 1900-01-01
-        assert_eq!(e.span_end(), 10_956);    // 1999-12-31
+        assert_eq!(e.span_end(), 10_956); // 1999-12-31
     }
 
     #[test]
@@ -617,7 +636,11 @@ mod tests {
             }
             other => panic!("got {other:?}"),
         }
-        for open in ["2022-02-24/..", "2022-02-24 - ongoing", "24 Feb 2022 – present"] {
+        for open in [
+            "2022-02-24/..",
+            "2022-02-24 - ongoing",
+            "24 Feb 2022 – present",
+        ] {
             match parse_input(open).unwrap() {
                 DateInput::Range { start, end } => {
                     assert_eq!(start.raw(), "2022-02-24", "for {open}");

@@ -48,10 +48,36 @@ impl ProblemCode {
         }
     }
 
+    /// Inverse of `as_str` for rows read back from the index.
+    pub fn from_wire(s: &str) -> Option<ProblemCode> {
+        Some(match s {
+            "E_YAML_PARSE" => ProblemCode::YamlParse,
+            "E_KIND" => ProblemCode::Kind,
+            "E_FIELD" => ProblemCode::Field,
+            "E_DATE_INVARIANT" => ProblemCode::DateInvariant,
+            "E_EDTF" => ProblemCode::Edtf,
+            "E_RELATION_KIND" => ProblemCode::RelationKind,
+            "E_DUP_DIRECTION" => ProblemCode::DupDirection,
+            "E_LINK_DANGLING" => ProblemCode::LinkDangling,
+            "E_SLUG_DUP" => ProblemCode::SlugDup,
+            "W_ASSET_MISSING" => ProblemCode::AssetMissing,
+            _ => return None,
+        })
+    }
+
     pub fn severity(self) -> Severity {
         match self {
             ProblemCode::LinkDangling | ProblemCode::AssetMissing => Severity::Warning,
             _ => Severity::Error,
+        }
+    }
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
         }
     }
 }
@@ -101,7 +127,12 @@ mod tests {
 
     #[test]
     fn problem_constructor_fills_severity() {
-        let p = Problem::new(ProblemCode::Field, "events/x.md", Some("x"), "missing title");
+        let p = Problem::new(
+            ProblemCode::Field,
+            "events/x.md",
+            Some("x"),
+            "missing title",
+        );
         assert_eq!(p.severity, Severity::Error);
         assert_eq!(p.node_id.as_deref(), Some("x"));
     }
@@ -116,11 +147,40 @@ mod tests {
     }
 
     #[test]
+    fn from_wire_round_trips_every_code() {
+        for code in [
+            ProblemCode::YamlParse,
+            ProblemCode::Kind,
+            ProblemCode::Field,
+            ProblemCode::DateInvariant,
+            ProblemCode::Edtf,
+            ProblemCode::RelationKind,
+            ProblemCode::DupDirection,
+            ProblemCode::LinkDangling,
+            ProblemCode::SlugDup,
+            ProblemCode::AssetMissing,
+        ] {
+            assert_eq!(ProblemCode::from_wire(code.as_str()), Some(code));
+        }
+        assert_eq!(ProblemCode::from_wire("E_NOPE"), None);
+        assert_eq!(Severity::Error.as_str(), "error");
+        assert_eq!(Severity::Warning.as_str(), "warning");
+    }
+
+    #[test]
     fn serde_matches_as_str_for_every_code() {
         use ProblemCode::*;
         for code in [
-            YamlParse, Kind, Field, DateInvariant, Edtf, RelationKind,
-            DupDirection, LinkDangling, SlugDup, AssetMissing,
+            YamlParse,
+            Kind,
+            Field,
+            DateInvariant,
+            Edtf,
+            RelationKind,
+            DupDirection,
+            LinkDangling,
+            SlugDup,
+            AssetMissing,
         ] {
             let s = serde_yaml_ng::to_string(&code).unwrap();
             assert_eq!(s.trim(), code.as_str());

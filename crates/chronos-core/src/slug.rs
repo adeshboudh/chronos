@@ -45,9 +45,15 @@ mod tests {
     #[test]
     fn slugify_basics() {
         assert_eq!(slugify("ChatGPT Launch"), "chatgpt-launch");
-        assert_eq!(slugify("Attention Is All You Need — Paper"), "attention-is-all-you-need-paper");
+        assert_eq!(
+            slugify("Attention Is All You Need — Paper"),
+            "attention-is-all-you-need-paper"
+        );
         assert_eq!(slugify("  spaces   everywhere  "), "spaces-everywhere");
-        assert_eq!(slugify("RBI's 2016 (demonetization!) move"), "rbi-s-2016-demonetization-move");
+        assert_eq!(
+            slugify("RBI's 2016 (demonetization!) move"),
+            "rbi-s-2016-demonetization-move"
+        );
     }
 
     #[test]

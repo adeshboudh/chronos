@@ -33,7 +33,6 @@ pub fn validate_node(node: &Node, file_path: &str) -> Vec<Problem> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::frontmatter::parse_node;
     use crate::problem::ProblemCode;
 
@@ -41,9 +40,14 @@ mod tests {
     fn from_side_relation_violation_is_flagged() {
         let y = "---\nkind: entity\nname: OpenAI\ntype: org\nlinks:\n  - to: chatgpt-launch\n    relation: causes\n---\n";
         let out = parse_node("openai", "entities/openai.md", y);
-        assert!(out.node.is_some(), "node survives (indexed as far as possible)");
         assert!(
-            out.problems.iter().any(|p| p.code == ProblemCode::RelationKind),
+            out.node.is_some(),
+            "node survives (indexed as far as possible)"
+        );
+        assert!(
+            out.problems
+                .iter()
+                .any(|p| p.code == ProblemCode::RelationKind),
             "{:?}",
             out.problems
         );
@@ -54,8 +58,9 @@ mod tests {
         let y = "---\nkind: event\ntitle: T\ndate: 1962\nlinks:\n  - to: x\n    relation: causes\n    role: minister\n---\n";
         let out = parse_node("t", "events/t.md", y);
         assert!(
-            out.problems.iter().any(|p| p.code == ProblemCode::Field
-                && p.message.contains("role")),
+            out.problems
+                .iter()
+                .any(|p| p.code == ProblemCode::Field && p.message.contains("role")),
             "{:?}",
             out.problems
         );
