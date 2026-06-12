@@ -207,6 +207,42 @@ impl Edtf {
     }
 }
 
+pub(crate) const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn format_year(y: i32) -> String {
+    if y <= 0 {
+        format!("{} BC", 1 - y) // astronomical year 0 = 1 BC (§6)
+    } else {
+        y.to_string()
+    }
+}
+
+impl Edtf {
+    /// Humanized form (§6: astronomical years never reach the UI).
+    pub fn display(&self) -> String {
+        let prefix = if self.circa { "c. " } else { "" };
+        let core = match self.precision {
+            Precision::Decade | Precision::Century => format!("{}s", self.year),
+            Precision::Year => format_year(self.year),
+            Precision::Month => format!(
+                "{} {}",
+                MONTHS[(self.month.unwrap() - 1) as usize],
+                format_year(self.year)
+            ),
+            Precision::Day => format!(
+                "{} {} {}",
+                self.day.unwrap(),
+                MONTHS[(self.month.unwrap() - 1) as usize],
+                format_year(self.year)
+            ),
+        };
+        format!("{prefix}{core}")
+    }
+}
+
 fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -332,6 +368,52 @@ mod tests {
     fn rejects_bad_unspecified() {
         for bad in ["19X", "1XXX", "XXXX", "194X-05", "-194X"] {
             assert!(Edtf::parse(bad).is_err(), "should reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn display_forms() {
+        let cases = [
+            ("1947-08-15", "15 Aug 1947"),
+            ("1991-07", "Jul 1991"),
+            ("1962", "1962"),
+            ("194X", "1940s"),
+            ("19XX", "1900s"),
+            ("-2599", "2600 BC"),
+            ("0000", "1 BC"),
+            ("1947-08~", "c. Aug 1947"),
+            ("-2599~", "c. 2600 BC"),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(Edtf::parse(raw).unwrap().display(), want, "for {raw}");
+        }
+    }
+
+    proptest::proptest! {
+        /// Canonical raw strings survive parse -> raw() unchanged, and
+        /// re-parsing raw() reproduces an identical value (SD-11.1).
+        #[test]
+        fn raw_round_trip(
+            y in 1i32..=2999, m in 1u32..=12, d in 1u32..=28,
+            circa in proptest::bool::ANY, form in 0u8..5
+        ) {
+            let raw = match form {
+                0 => format!("{y:04}-{m:02}-{d:02}"),
+                1 => format!("{y:04}-{m:02}"),
+                2 => format!("{y:04}"),
+                3 => format!("{}X", y / 10),
+                _ => format!("{}XX", y / 100),
+            };
+            let raw = match form {
+                3 if y < 1000 => format!("{y:04}"),
+                4 if y < 1000 => format!("{y:04}"),
+                _ => raw,
+            };
+            let raw = if circa { format!("{raw}~") } else { raw };
+            let e = Edtf::parse(&raw).unwrap();
+            proptest::prop_assert_eq!(e.raw(), raw.as_str());
+            let e2 = Edtf::parse(e.raw()).unwrap();
+            proptest::prop_assert_eq!(e, e2);
         }
     }
 
