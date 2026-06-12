@@ -403,6 +403,119 @@ fn convert_claim(raw: RawClaim, body: &str, ctx: &mut Ctx) -> Option<Node> {
     }))
 }
 
+use serde_yaml_ng::Mapping;
+
+fn yv(s: &str) -> Value {
+    Value::String(s.to_string())
+}
+
+fn insert_str(map: &mut Mapping, key: &str, val: &str) {
+    map.insert(yv(key), yv(val));
+}
+
+fn insert_opt(map: &mut Mapping, key: &str, val: &Option<String>) {
+    if let Some(v) = val {
+        map.insert(yv(key), yv(v));
+    }
+}
+
+fn insert_list(map: &mut Mapping, key: &str, items: &[String]) {
+    if !items.is_empty() {
+        map.insert(
+            yv(key),
+            Value::Sequence(items.iter().map(|s| yv(s)).collect()),
+        );
+    }
+}
+
+fn insert_links(map: &mut Mapping, links: &[Link]) {
+    if links.is_empty() {
+        return;
+    }
+    let seq = links
+        .iter()
+        .map(|l| serde_yaml_ng::to_value(l).expect("link serializes"))
+        .collect();
+    map.insert(yv("links"), Value::Sequence(seq));
+}
+
+fn insert_extras(map: &mut Mapping, extra: &Extras) {
+    for (k, v) in extra {
+        map.insert(yv(k), v.clone());
+    }
+}
+
+/// Canonical form (SD-5.2): fixed field order per kind, extras appended in
+/// sorted order, body byte-preserved. YAML comments in frontmatter do not survive.
+pub fn serialize_node(node: &Node) -> String {
+    let mut map = Mapping::new();
+    insert_str(&mut map, "kind", node.kind().as_str());
+
+    match node {
+        Node::Event(e) => {
+            insert_str(&mut map, "title", &e.title);
+            match &e.date {
+                EventDate::Point(d) => insert_str(&mut map, "date", d.raw()),
+                EventDate::Range { start, end } => {
+                    insert_str(&mut map, "start_date", start.raw());
+                    match end {
+                        Some(d) => insert_str(&mut map, "end_date", d.raw()),
+                        None => insert_str(&mut map, "end_date", ""),
+                    }
+                }
+            }
+            insert_list(&mut map, "tags", &e.tags);
+            insert_list(&mut map, "entities", &e.entities);
+            insert_list(&mut map, "concepts", &e.concepts);
+            insert_links(&mut map, &e.links);
+            insert_extras(&mut map, &e.extra);
+        }
+        Node::Document(d) => {
+            insert_str(&mut map, "title", &d.title);
+            insert_opt(&mut map, "url", &d.url);
+            insert_opt(&mut map, "archived_url", &d.archived_url);
+            insert_opt(&mut map, "file_path", &d.file_path);
+            if let Some(p) = &d.published_date {
+                insert_str(&mut map, "published_date", p.raw());
+            }
+            insert_opt(&mut map, "source", &d.source);
+            insert_list(&mut map, "tags", &d.tags);
+            insert_links(&mut map, &d.links);
+            insert_extras(&mut map, &d.extra);
+        }
+        Node::Entity(e) => {
+            insert_str(&mut map, "name", &e.name);
+            insert_list(&mut map, "aliases", &e.aliases);
+            map.insert(
+                yv("type"),
+                serde_yaml_ng::to_value(e.entity_type).expect("entity type serializes"),
+            );
+            insert_list(&mut map, "tags", &e.tags);
+            insert_links(&mut map, &e.links);
+            insert_extras(&mut map, &e.extra);
+        }
+        Node::Concept(c) => {
+            insert_str(&mut map, "name", &c.name);
+            insert_list(&mut map, "tags", &c.tags);
+            insert_links(&mut map, &c.links);
+            insert_extras(&mut map, &c.extra);
+        }
+        Node::Claim(c) => {
+            insert_str(&mut map, "statement", &c.statement);
+            map.insert(
+                yv("status"),
+                serde_yaml_ng::to_value(c.status).expect("claim status serializes"),
+            );
+            insert_list(&mut map, "tags", &c.tags);
+            insert_links(&mut map, &c.links);
+            insert_extras(&mut map, &c.extra);
+        }
+    }
+
+    let yaml = serde_yaml_ng::to_string(&map).expect("frontmatter serializes");
+    format!("---\n{yaml}---\n{}", node.body())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,6 +649,59 @@ mod tests {
         assert_eq!(out.problems[0].code, ProblemCode::Field);
         let Some(Node::Event(e)) = out.node else { panic!() };
         assert!(e.links.is_empty());
+    }
+
+    #[test]
+    fn serialize_round_trips_every_kind() {
+        let inputs = [
+            ("chatgpt-launch", "events/chatgpt-launch.md", EVENT_OK),
+            ("aiayn", "documents/aiayn.md",
+             "---\nkind: document\ntitle: Paper\nurl: https://example.com\nsource: arXiv\n---\nNotes.\n"),
+            ("openai", "entities/openai.md",
+             "---\nkind: entity\nname: OpenAI\ntype: org\naliases: [Open AI]\n---\n"),
+            ("scaling", "concepts/scaling.md", "---\nkind: concept\nname: Scaling\n---\n"),
+            ("claim-x", "claims/claim-x.md",
+             "---\nkind: claim\nstatement: S\nstatus: refuted\n---\nWhy.\n"),
+        ];
+        for (id, path, content) in inputs {
+            let n1 = parse_node(id, path, content).node.unwrap();
+            let written = serialize_node(&n1);
+            let n2 = parse_node(id, path, &written).node
+                .unwrap_or_else(|| panic!("reparse failed for {id}:\n{written}"));
+            assert_eq!(n1, n2, "round-trip mismatch for {id}");
+        }
+    }
+
+    #[test]
+    fn serialize_preserves_body_byte_exact_and_extras() {
+        let content = "---\nkind: concept\nname: X\nzeta_custom: keep\nalpha_custom: also\n---\n# Body\n\nwith — unicode and  spacing\n";
+        let n = parse_node("x", "concepts/x.md", content).node.unwrap();
+        let written = serialize_node(&n);
+        assert!(written.ends_with("---\n# Body\n\nwith — unicode and  spacing\n"));
+        let n2 = parse_node("x", "concepts/x.md", &written).node.unwrap();
+        assert_eq!(n, n2);
+    }
+
+    #[test]
+    fn serialize_canonical_key_order() {
+        let n = parse_node("chatgpt-launch", "events/chatgpt-launch.md", EVENT_OK)
+            .node
+            .unwrap();
+        let written = serialize_node(&n);
+        let (yaml, _) = split_frontmatter(&written).unwrap();
+        let map: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml).unwrap();
+        let keys: Vec<&str> = map.iter().map(|(k, _)| k.as_str().unwrap()).collect();
+        assert_eq!(keys, vec!["kind", "title", "date", "tags", "entities", "links"]);
+    }
+
+    #[test]
+    fn serialize_ongoing_range_emits_empty_end_date() {
+        let y = "---\nkind: event\ntitle: War\nstart_date: 2022-02-24\n---\n";
+        let n = parse_node("war", "events/war.md", y).node.unwrap();
+        let written = serialize_node(&n);
+        assert!(written.contains("start_date: 2022-02-24"));
+        assert!(written.contains("end_date: \"\"") || written.contains("end_date: ''"),
+                "ongoing must serialize an explicit empty end_date:\n{written}");
     }
 
     #[test]
