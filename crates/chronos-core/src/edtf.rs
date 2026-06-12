@@ -106,6 +106,40 @@ impl Edtf {
         };
         let malformed = || EdtfError::Malformed(input.to_string());
 
+        // Decade: "194X" — exactly 3 digits then 'X'. No negative, no sub-parts.
+        if s.len() == 4 && s.ends_with('X') && all_digits(&s[..3]) {
+            let decade_start: i32 = s[..3].parse().map_err(|_| malformed())?;
+            let year_start = decade_start * 10;
+            let year_end = year_start + 9;
+            return Ok(Edtf {
+                raw: trimmed.to_string(),
+                year: year_start,
+                month: None,
+                day: None,
+                precision: Precision::Decade,
+                circa,
+                span_start: days_from_epoch(year_start, 1, 1),
+                span_end: days_from_epoch(year_end, 12, 31),
+            });
+        }
+
+        // Century: "19XX" — exactly 2 digits then "XX". No negative, no sub-parts.
+        if s.len() == 4 && s.ends_with("XX") && all_digits(&s[..2]) {
+            let century_start: i32 = s[..2].parse().map_err(|_| malformed())?;
+            let year_start = century_start * 100;
+            let year_end = year_start + 99;
+            return Ok(Edtf {
+                raw: trimmed.to_string(),
+                year: year_start,
+                month: None,
+                day: None,
+                precision: Precision::Century,
+                circa,
+                span_start: days_from_epoch(year_start, 1, 1),
+                span_end: days_from_epoch(year_end, 12, 31),
+            });
+        }
+
         let (negative, body) = match s.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, s),
@@ -265,6 +299,40 @@ mod tests {
     fn leap_day_valid_only_in_leap_years() {
         assert!(Edtf::parse("2024-02-29").is_ok());
         assert!(Edtf::parse("2023-02-29").is_err());
+    }
+
+    #[test]
+    fn parse_decade() {
+        let e = Edtf::parse("194X").unwrap();
+        assert_eq!(e.precision(), Precision::Decade);
+        assert_eq!(e.span_start(), -10_958); // 1940-01-01
+        assert_eq!(e.span_end(), -7_306);    // 1949-12-31
+    }
+
+    #[test]
+    fn parse_century() {
+        let e = Edtf::parse("19XX").unwrap();
+        assert_eq!(e.precision(), Precision::Century);
+        assert_eq!(e.span_start(), -25_567); // 1900-01-01
+        assert_eq!(e.span_end(), 10_956);    // 1999-12-31
+    }
+
+    #[test]
+    fn parse_circa() {
+        let e = Edtf::parse("1947-08~").unwrap();
+        assert!(e.circa());
+        assert_eq!(e.precision(), Precision::Month);
+        assert_eq!(e.raw(), "1947-08~");
+
+        assert!(Edtf::parse("194X~").unwrap().circa());
+        assert!(!Edtf::parse("194X").unwrap().circa());
+    }
+
+    #[test]
+    fn rejects_bad_unspecified() {
+        for bad in ["19X", "1XXX", "XXXX", "194X-05", "-194X"] {
+            assert!(Edtf::parse(bad).is_err(), "should reject {bad:?}");
+        }
     }
 
     proptest::proptest! {
