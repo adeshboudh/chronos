@@ -1,0 +1,410 @@
+//! Full build, mtime-incremental, single-file rows (SD-6.1).
+//! Only this module writes data rows; queries.rs is read-only.
+
+use chronos_core::frontmatter::parse_node;
+use chronos_core::model::{EventDate, Node};
+use chronos_core::problem::{Problem, ProblemCode};
+use rusqlite::{Connection, params};
+
+/// One vault file ready for indexing.
+pub struct FileRecord<'a> {
+    pub id: &'a str,
+    /// Vault-relative, e.g. "events/x.md".
+    pub rel_path: &'a str,
+    pub mtime: i64,
+    pub content: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct IndexReport {
+    pub indexed: usize,
+    pub removed: usize,
+    pub problem_count: usize,
+}
+
+pub(crate) fn insert_problem(conn: &Connection, p: &Problem) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO problems(node_id, file_path, code, severity, message)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![p.node_id, p.file_path, p.code.as_str(), p.severity.as_str(), p.message],
+    )?;
+    Ok(())
+}
+
+/// Remove every row belonging to a file: node, links it owns, refs, FTS,
+/// and its file-attached problems.
+pub(crate) fn delete_file_rows(
+    conn: &Connection,
+    id: &str,
+    rel_path: &str,
+) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM nodes WHERE id = ?1", [id])?;
+    conn.execute("DELETE FROM links WHERE from_id = ?1", [id])?;
+    conn.execute("DELETE FROM node_refs WHERE node_id = ?1", [id])?;
+    conn.execute("DELETE FROM node_fts WHERE id = ?1", [id])?;
+    conn.execute("DELETE FROM problems WHERE file_path = ?1", [rel_path])?;
+    Ok(())
+}
+
+/// Parse one file and write all its rows. Returns true when a nodes row was
+/// produced (parse succeeded), false for problems-only files — build reports
+/// count node-producing files. E_RELATION_KIND parse problems are filtered:
+/// the cross-file pass (revalidate_cross) re-derives them from the tables,
+/// from-side and to-side both (plan decision 1).
+pub(crate) fn write_file_rows(
+    conn: &Connection,
+    rec: &FileRecord,
+) -> Result<bool, rusqlite::Error> {
+    delete_file_rows(conn, rec.id, rec.rel_path)?;
+    let outcome = parse_node(rec.id, rec.rel_path, rec.content);
+    for p in outcome
+        .problems
+        .iter()
+        .filter(|p| p.code != ProblemCode::RelationKind)
+    {
+        insert_problem(conn, p)?;
+    }
+    let Some(node) = &outcome.node else {
+        // worst case (SD-5.4): id + raw content searchable, nothing else
+        conn.execute(
+            "INSERT INTO node_fts(id, title, body, tags, aliases)
+             VALUES(?1, '', ?2, '', '')",
+            params![rec.id, rec.content],
+        )?;
+        return Ok(false);
+    };
+
+    let (date_raw, sort_key, sort_key_end, ongoing, precision, circa) = date_columns(node);
+    let tags_json = serde_json::to_string(node.tags()).expect("strings always serialize");
+    let meta = meta_json(node).to_string();
+    conn.execute(
+        "INSERT INTO nodes(id, kind, title, date_raw, sort_key, sort_key_end,
+                           ongoing, precision, circa, tags, meta, file_path, mtime)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            node.id(),
+            node.kind().as_str(),
+            node.title(),
+            date_raw,
+            sort_key,
+            sort_key_end,
+            ongoing as i64,
+            precision,
+            circa as i64,
+            tags_json,
+            meta,
+            rec.rel_path,
+            rec.mtime,
+        ],
+    )?;
+
+    for link in node.links() {
+        conn.execute(
+            "INSERT INTO links(from_id, to_id, relation, role, confidence, note, sources)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                node.id(),
+                link.to,
+                link.relation.as_str(),
+                link.role,
+                link.confidence.map(|c| c.as_str()),
+                link.note,
+                serde_json::to_string(&link.sources).expect("strings always serialize"),
+            ],
+        )?;
+    }
+
+    if let Node::Event(e) = node {
+        for (field, refs) in [("entities", &e.entities), ("concepts", &e.concepts)] {
+            for r in refs {
+                conn.execute(
+                    "INSERT OR IGNORE INTO node_refs(node_id, ref_id, ref_field)
+                     VALUES(?1, ?2, ?3)",
+                    params![node.id(), r, field],
+                )?;
+            }
+        }
+    }
+
+    let aliases = match node {
+        Node::Entity(en) => en.aliases.join(" "),
+        _ => String::new(),
+    };
+    conn.execute(
+        "INSERT INTO node_fts(id, title, body, tags, aliases)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![node.id(), node.title(), node.body(), node.tags().join(" "), aliases],
+    )?;
+    Ok(true)
+}
+
+/// (date_raw, sort_key, sort_key_end, ongoing, precision, circa) per SD-6.2
+/// and plan decision 4.
+fn date_columns(
+    node: &Node,
+) -> (Option<String>, Option<i64>, Option<i64>, bool, Option<&'static str>, bool) {
+    let Node::Event(e) = node else {
+        return (None, None, None, false, None, false);
+    };
+    match &e.date {
+        EventDate::Point(d) => (
+            Some(d.raw().to_string()),
+            Some(d.span_start()),
+            Some(d.span_end()),
+            false,
+            Some(d.precision().as_str()),
+            d.circa(),
+        ),
+        EventDate::Range { start, end } => {
+            let raw = match end {
+                Some(e2) => format!("{}/{}", start.raw(), e2.raw()),
+                None => format!("{}/..", start.raw()),
+            };
+            let (end_key, ongoing) = match end {
+                Some(e2) => (e2.span_end(), false),
+                None => (start.span_end(), true),
+            };
+            let circa = start.circa() || end.as_ref().is_some_and(|e2| e2.circa());
+            (
+                Some(raw),
+                Some(start.span_start()),
+                Some(end_key),
+                ongoing,
+                Some(start.precision().as_str()),
+                circa,
+            )
+        }
+    }
+}
+
+/// Kind-specific JSON for the nodes.meta column (SD-6.2).
+fn meta_json(node: &Node) -> serde_json::Value {
+    match node {
+        Node::Event(_) | Node::Concept(_) => serde_json::json!({}),
+        Node::Document(d) => serde_json::json!({
+            "url": d.url,
+            "archived_url": d.archived_url,
+            "file_path": d.file_path,
+            "source": d.source,
+            "published_raw": d.published_date.as_ref().map(|e| e.raw()),
+            "published_sort_key": d.published_date.as_ref().map(|e| e.span_start()),
+        }),
+        Node::Entity(en) => serde_json::json!({
+            "type": en.entity_type.as_str(),
+            "aliases": en.aliases,
+        }),
+        Node::Claim(c) => serde_json::json!({ "status": c.status.as_str() }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Index;
+
+    fn index_one(content: &str, id: &str, rel_path: &str) -> Index {
+        let index = Index::open_in_memory().unwrap();
+        write_file_rows(
+            &index.conn,
+            &FileRecord { id, rel_path, mtime: 100, content },
+        )
+        .unwrap();
+        index
+    }
+
+    #[test]
+    fn event_row_has_date_columns() {
+        let y = "---\nkind: event\ntitle: Cuban Missile Crisis\ndate: 1962\ntags: [cold-war]\n---\nbody\n";
+        let index = index_one(y, "cuban-missile-crisis", "events/cuban-missile-crisis.md");
+        let (kind, title, raw, sk, ske, ongoing, prec, circa, tags): (
+            String, String, String, i64, i64, i64, String, i64, String,
+        ) = index
+            .conn
+            .query_row(
+                "SELECT kind,title,date_raw,sort_key,sort_key_end,ongoing,precision,circa,tags
+                 FROM nodes WHERE id='cuban-missile-crisis'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
+                        r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(kind, "event");
+        assert_eq!(title, "Cuban Missile Crisis");
+        assert_eq!(raw, "1962");
+        assert_eq!(sk, -2_922); // anchors from chronos-core tests
+        assert_eq!(ske, -2_558);
+        assert_eq!(ongoing, 0);
+        assert_eq!(prec, "year");
+        assert_eq!(circa, 0);
+        assert_eq!(tags, "[\"cold-war\"]");
+    }
+
+    #[test]
+    fn ongoing_range_and_circa() {
+        let y = "---\nkind: event\ntitle: War\nstart_date: 2022-02-24\nend_date: \"\"\n---\n";
+        let index = index_one(y, "war", "events/war.md");
+        let (raw, ongoing): (String, i64) = index
+            .conn
+            .query_row(
+                "SELECT date_raw, ongoing FROM nodes WHERE id='war'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(raw, "2022-02-24/..");
+        assert_eq!(ongoing, 1);
+
+        let y = "---\nkind: event\ntitle: Old\ndate: 194X~\n---\n";
+        let index = index_one(y, "old", "events/old.md");
+        let (prec, circa): (String, i64) = index
+            .conn
+            .query_row("SELECT precision, circa FROM nodes WHERE id='old'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(prec, "decade");
+        assert_eq!(circa, 1);
+    }
+
+    #[test]
+    fn kind_meta_json() {
+        let y = "---\nkind: entity\nname: OpenAI\ntype: org\naliases: [Open AI]\n---\n";
+        let index = index_one(y, "openai", "entities/openai.md");
+        let meta: String = index
+            .conn
+            .query_row("SELECT meta FROM nodes WHERE id='openai'", [], |r| r.get(0))
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&meta).unwrap();
+        assert_eq!(v["type"], "org");
+        assert_eq!(v["aliases"][0], "Open AI");
+
+        let y = "---\nkind: document\ntitle: Paper\nurl: https://x.example\npublished_date: 2017-06-12\n---\n";
+        let index = index_one(y, "paper", "documents/paper.md");
+        let meta: String = index
+            .conn
+            .query_row("SELECT meta FROM nodes WHERE id='paper'", [], |r| r.get(0))
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&meta).unwrap();
+        assert_eq!(v["url"], "https://x.example");
+        assert_eq!(v["published_raw"], "2017-06-12");
+        assert_eq!(v["published_sort_key"], 17_329);
+
+        let y = "---\nkind: claim\nstatement: S\nstatus: contested\n---\n";
+        let index = index_one(y, "s", "claims/s.md");
+        let meta: String = index
+            .conn
+            .query_row("SELECT meta FROM nodes WHERE id='s'", [], |r| r.get(0))
+            .unwrap();
+        assert!(meta.contains("contested"), "{meta}");
+    }
+
+    #[test]
+    fn links_refs_and_fts_rows() {
+        let y = "---\nkind: event\ntitle: T\ndate: 1962\nentities: [openai]\nconcepts: [scaling]\nlinks:\n  - to: other\n    relation: causes\n    confidence: likely\n    sources: [paper]\n---\nSearchable body.\n";
+        let index = index_one(y, "t", "events/t.md");
+        let (to, rel, conf, sources): (String, String, String, String) = index
+            .conn
+            .query_row(
+                "SELECT to_id, relation, confidence, sources FROM links WHERE from_id='t'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((to.as_str(), rel.as_str(), conf.as_str()), ("other", "causes", "likely"));
+        assert_eq!(sources, "[\"paper\"]");
+
+        let refs: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM node_refs WHERE node_id='t'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(refs, 2);
+
+        let hit: String = index
+            .conn
+            .query_row(
+                "SELECT id FROM node_fts WHERE node_fts MATCH 'searchable'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit, "t");
+    }
+
+    #[test]
+    fn parse_failure_indexes_problems_and_raw_fts() {
+        let index = index_one("no frontmatter at all", "broken", "events/broken.md");
+        let nodes: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(nodes, 0);
+        let (code, path): (String, String) = index
+            .conn
+            .query_row("SELECT code, file_path FROM problems", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(code, "E_YAML_PARSE");
+        assert_eq!(path, "events/broken.md");
+        // worst case (SD-5.4): raw content searchable
+        let hit: String = index
+            .conn
+            .query_row(
+                "SELECT id FROM node_fts WHERE node_fts MATCH 'frontmatter'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit, "broken");
+    }
+
+    #[test]
+    fn relation_kind_parse_problems_are_filtered() {
+        // from-side violation: entity cannot 'causes' — flagged by the cross
+        // pass (Task 5), NOT stored as a parse problem (plan decision 1)
+        let y = "---\nkind: entity\nname: O\ntype: org\nlinks:\n  - to: x\n    relation: causes\n---\n";
+        let index = index_one(y, "o", "entities/o.md");
+        let n: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM problems WHERE code='E_RELATION_KIND'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn reindex_replaces_all_rows() {
+        let index = Index::open_in_memory().unwrap();
+        let v1 = "---\nkind: event\ntitle: V1\ndate: 1962\nlinks:\n  - to: a\n    relation: causes\n---\nold body\n";
+        let v2 = "---\nkind: event\ntitle: V2\ndate: 1963\n---\nnew body\n";
+        for content in [v1, v2] {
+            write_file_rows(
+                &index.conn,
+                &FileRecord { id: "e", rel_path: "events/e.md", mtime: 1, content },
+            )
+            .unwrap();
+        }
+        let title: String = index
+            .conn
+            .query_row("SELECT title FROM nodes WHERE id='e'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "V2");
+        let links: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM links", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(links, 0, "old link rows replaced");
+        let fts: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM node_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fts, 1, "exactly one FTS row after reindex");
+    }
+}
