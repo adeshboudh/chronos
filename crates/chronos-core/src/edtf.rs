@@ -243,6 +243,169 @@ impl Edtf {
     }
 }
 
+/// A user-entered date: a point or a range (open end = ongoing).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DateInput {
+    Point(Edtf),
+    Range { start: Edtf, end: Option<Edtf> },
+}
+
+/// SD-5.3 input grammar. Accepts ISO/EDTF plus natural forms; returns the
+/// canonical Edtf (whose raw() is what gets written to frontmatter).
+pub fn parse_input(input: &str) -> Result<DateInput, EdtfError> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Err(EdtfError::Empty);
+    }
+    if let Some((a, b)) = split_range(s) {
+        let start = parse_point(a)?;
+        let b = b.trim();
+        let end = if b.is_empty()
+            || b == ".."
+            || b.eq_ignore_ascii_case("ongoing")
+            || b.eq_ignore_ascii_case("present")
+        {
+            None
+        } else {
+            Some(parse_point(b)?)
+        };
+        return Ok(DateInput::Range { start, end });
+    }
+    Ok(DateInput::Point(parse_point(s)?))
+}
+
+fn split_range(s: &str) -> Option<(&str, &str)> {
+    if let Some(i) = s.find('/') {
+        return Some((&s[..i], &s[i + 1..]));
+    }
+    for sep in [" – ", " — ", " - ", " to "] {
+        if let Some(i) = s.find(sep) {
+            return Some((&s[..i], &s[i + sep.len()..]));
+        }
+    }
+    None
+}
+
+fn strip_circa(s: &str) -> (&str, bool) {
+    let lower = s.to_ascii_lowercase();
+    for p in ["c. ", "ca. ", "circa ", "c.", "ca."] {
+        if lower.starts_with(p) {
+            return (s[p.len()..].trim_start(), true);
+        }
+    }
+    if let Some(rest) = s.strip_prefix('~') {
+        return (rest.trim_start(), true);
+    }
+    (s, false)
+}
+
+fn with_circa(canonical: String, circa: bool) -> Result<Edtf, EdtfError> {
+    let raw = if circa {
+        format!("{canonical}~")
+    } else {
+        canonical
+    };
+    Edtf::parse(&raw)
+}
+
+fn month_from_name(token: &str) -> Option<u32> {
+    if token.len() < 3 {
+        return None;
+    }
+    let t = token.to_ascii_lowercase();
+    MONTHS
+        .iter()
+        .position(|m| {
+            let full = full_month(m);
+            t == m.to_ascii_lowercase() || full.starts_with(&t[..])
+        })
+        .map(|i| i as u32 + 1)
+}
+
+fn full_month(short: &str) -> &'static str {
+    match short {
+        "Jan" => "january", "Feb" => "february", "Mar" => "march",
+        "Apr" => "april", "May" => "may", "Jun" => "june",
+        "Jul" => "july", "Aug" => "august", "Sep" => "september",
+        "Oct" => "october", "Nov" => "november", "Dec" => "december",
+        _ => unreachable!(),
+    }
+}
+
+fn parse_point(s: &str) -> Result<Edtf, EdtfError> {
+    let s = s.trim();
+    let (s, circa) = strip_circa(s);
+    let malformed = || EdtfError::Malformed(s.to_string());
+
+    // "<digits> BC" / "<digits> BCE"
+    let lower = s.to_ascii_lowercase();
+    for suffix in [" bce", " bc"] {
+        if let Some(stripped_len) = lower.strip_suffix(suffix).map(str::len) {
+            let year_str = s[..stripped_len].trim();
+            if all_digits(year_str) {
+                let y: i32 = year_str.parse().map_err(|_| malformed())?;
+                let astron = 1 - y; // 2600 BC -> -2599; 1 BC -> 0
+                let canonical = if astron == 0 {
+                    "0000".to_string()
+                } else {
+                    format!("-{:04}", -astron)
+                };
+                return with_circa(canonical, circa);
+            }
+        }
+    }
+
+    // "1940s" / "1900s"
+    if let Some(stripped) = s.strip_suffix('s') {
+        if stripped.len() == 4 && all_digits(stripped) {
+            let canonical = if stripped.ends_with("00") {
+                format!("{}XX", &stripped[..2])
+            } else {
+                format!("{}X", &stripped[..3])
+            };
+            return with_circa(canonical, circa);
+        }
+    }
+
+    // "<year> AD" / "<year> CE"
+    let s2 = ["ad", "ce"]
+        .iter()
+        .find_map(|suf| {
+            let l = s.to_ascii_lowercase();
+            l.strip_suffix(suf).and_then(|stem| {
+                stem.ends_with(' ').then(|| s[..stem.len()].trim())
+            })
+        })
+        .unwrap_or(s);
+    if all_digits(s2) && s2 != s {
+        let y: i32 = s2.parse().map_err(|_| malformed())?;
+        return with_circa(format!("{y:04}"), circa);
+    }
+
+    // natural "[day] <month-name> <year>"
+    let tokens: Vec<&str> = s2.split_whitespace().collect();
+    match tokens.as_slice() {
+        [m, y] if month_from_name(m).is_some() && all_digits(y) => {
+            let month = month_from_name(m).unwrap();
+            let year: i32 = y.parse().map_err(|_| malformed())?;
+            return with_circa(format!("{year:04}-{month:02}"), circa);
+        }
+        [d, m, y] if all_digits(d) && month_from_name(m).is_some() && all_digits(y) => {
+            let day: u32 = d.parse().map_err(|_| malformed())?;
+            let month = month_from_name(m).unwrap();
+            let year: i32 = y.parse().map_err(|_| malformed())?;
+            if day < 1 || day > last_day_of_month(year, month) {
+                return Err(malformed());
+            }
+            return with_circa(format!("{year:04}-{month:02}-{day:02}"), circa);
+        }
+        _ => {}
+    }
+
+    // fall through: ISO/EDTF directly
+    with_circa(s2.to_string(), circa)
+}
+
 fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -386,6 +549,89 @@ mod tests {
         ];
         for (raw, want) in cases {
             assert_eq!(Edtf::parse(raw).unwrap().display(), want, "for {raw}");
+        }
+    }
+
+    fn point(s: &str) -> Edtf {
+        match parse_input(s).unwrap() {
+            DateInput::Point(e) => e,
+            other => panic!("expected point for {s:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn input_iso_passthrough() {
+        assert_eq!(point("1947-08-15").raw(), "1947-08-15");
+        assert_eq!(point("194X").raw(), "194X");
+    }
+
+    #[test]
+    fn input_natural_days_and_months() {
+        assert_eq!(point("15 Aug 1947").raw(), "1947-08-15");
+        assert_eq!(point("15 August 1947").raw(), "1947-08-15");
+        assert_eq!(point("Aug 1947").raw(), "1947-08");
+        assert_eq!(point("august 1947").raw(), "1947-08");
+        assert_eq!(point("1962").raw(), "1962");
+        assert_eq!(point("44 AD").raw(), "0044");
+    }
+
+    #[test]
+    fn input_bce() {
+        assert_eq!(point("2600 BC").raw(), "-2599");
+        assert_eq!(point("2600 BCE").raw(), "-2599");
+        assert_eq!(point("600 bc").raw(), "-0599");
+        assert_eq!(point("1 BC").raw(), "0000");
+    }
+
+    #[test]
+    fn input_decades_and_centuries() {
+        assert_eq!(point("1940s").raw(), "194X");
+        assert_eq!(point("1900s").raw(), "19XX");
+        assert_eq!(point("1800s").raw(), "18XX");
+        assert_eq!(point("1840s").raw(), "184X");
+    }
+
+    #[test]
+    fn input_circa() {
+        let e = point("c. Aug 1947");
+        assert!(e.circa());
+        assert_eq!(e.raw(), "1947-08~");
+        assert!(point("circa 1962").circa());
+        assert!(point("ca. 1962").circa());
+        assert!(point("~1962").circa());
+    }
+
+    #[test]
+    fn input_ranges() {
+        match parse_input("1975-06-25/1977-03-21").unwrap() {
+            DateInput::Range { start, end } => {
+                assert_eq!(start.raw(), "1975-06-25");
+                assert_eq!(end.unwrap().raw(), "1977-03-21");
+            }
+            other => panic!("got {other:?}"),
+        }
+        match parse_input("25 Jun 1975 to 21 Mar 1977").unwrap() {
+            DateInput::Range { start, end } => {
+                assert_eq!(start.raw(), "1975-06-25");
+                assert_eq!(end.unwrap().raw(), "1977-03-21");
+            }
+            other => panic!("got {other:?}"),
+        }
+        for open in ["2022-02-24/..", "2022-02-24 - ongoing", "24 Feb 2022 – present"] {
+            match parse_input(open).unwrap() {
+                DateInput::Range { start, end } => {
+                    assert_eq!(start.raw(), "2022-02-24", "for {open}");
+                    assert!(end.is_none(), "for {open}");
+                }
+                other => panic!("got {other:?} for {open}"),
+            }
+        }
+    }
+
+    #[test]
+    fn input_rejects_garbage() {
+        for bad in ["", "soon", "the past", "Augustus 1947", "32 Aug 1947"] {
+            assert!(parse_input(bad).is_err(), "should reject {bad:?}");
         }
     }
 
