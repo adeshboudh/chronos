@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository State
 
-Chronos is **pre-code**: the repository contains the product vision, the system design doc, and this file — no source code, build system, or tests yet. There are no build/lint/test commands; add a Commands section here when the project is scaffolded.
+Chronos has a Cargo workspace with `crates/chronos-core` (domain crate — M0 complete). No Tauri shell or frontend yet.
 
 Two canonical documents, in order of authority:
 
@@ -59,3 +59,16 @@ v1 is sequenced as dogfood-gated milestones with no calendar deadlines (vision �
 Excluded from v1: AI features, cloud sync, collaboration, imports, mobile, citation management, plugins, web clipper, second theme. Permanent non-goal: a global all-nodes graph view — Chronos ships local graphs around a focus node only.
 
 **Performance budgets (vision §12):** 10k-node vault reindexes < 5 s; timeline pans at 60 fps; search < 100 ms; cold start < 2 s.
+
+## Commands
+
+```bash
+# Run tests (domain crate only — no Tauri build required)
+cargo test -p chronos-core
+
+# Lint
+cargo clippy -p chronos-core --all-targets -- -D warnings
+
+# Format
+cargo fmt -p chronos-core
+```

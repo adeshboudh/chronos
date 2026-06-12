@@ -27,6 +27,7 @@ impl Kind {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Kind> {
         Some(match s {
             "event" => Kind::Event,
@@ -80,6 +81,7 @@ impl Relation {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Relation> {
         Some(match s {
             "causes" => Relation::Causes,

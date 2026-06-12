@@ -149,18 +149,31 @@ impl Ctx<'_> {
 
 /// Parse one node file. Never panics; never silently drops (SD-5.4).
 pub fn parse_node(id: &str, file_path: &str, content: &str) -> ParseOutcome {
-    let mut ctx = Ctx { id, file_path, problems: Vec::new() };
+    let mut ctx = Ctx {
+        id,
+        file_path,
+        problems: Vec::new(),
+    };
 
     let Some((yaml, body)) = split_frontmatter(content) else {
-        ctx.push(ProblemCode::YamlParse, "missing or unclosed frontmatter delimiters");
-        return ParseOutcome { node: None, problems: ctx.problems };
+        ctx.push(
+            ProblemCode::YamlParse,
+            "missing or unclosed frontmatter delimiters",
+        );
+        return ParseOutcome {
+            node: None,
+            problems: ctx.problems,
+        };
     };
 
     let value: Value = match serde_yaml_ng::from_str(yaml) {
         Ok(v) => v,
         Err(e) => {
             ctx.push(ProblemCode::YamlParse, format!("invalid YAML: {e}"));
-            return ParseOutcome { node: None, problems: ctx.problems };
+            return ParseOutcome {
+                node: None,
+                problems: ctx.problems,
+            };
         }
     };
 
@@ -169,12 +182,18 @@ pub fn parse_node(id: &str, file_path: &str, content: &str) -> ParseOutcome {
             Some(k) => k,
             None => {
                 ctx.push(ProblemCode::Kind, format!("unknown kind: {s:?}"));
-                return ParseOutcome { node: None, problems: ctx.problems };
+                return ParseOutcome {
+                    node: None,
+                    problems: ctx.problems,
+                };
             }
         },
         None => {
             ctx.push(ProblemCode::Kind, "missing kind field");
-            return ParseOutcome { node: None, problems: ctx.problems };
+            return ParseOutcome {
+                node: None,
+                problems: ctx.problems,
+            };
         }
     };
 
@@ -192,9 +211,13 @@ pub fn parse_node(id: &str, file_path: &str, content: &str) -> ParseOutcome {
     };
 
     if let Some(n) = &node {
-        ctx.problems.extend(crate::validate::validate_node(n, ctx.file_path));
+        ctx.problems
+            .extend(crate::validate::validate_node(n, ctx.file_path));
     }
-    ParseOutcome { node, problems: ctx.problems }
+    ParseOutcome {
+        node,
+        problems: ctx.problems,
+    }
 }
 
 fn from_value<T: serde::de::DeserializeOwned>(value: Value, ctx: &mut Ctx) -> Option<T> {
@@ -216,7 +239,10 @@ fn required(field: &'static str, v: Option<String>, ctx: &mut Ctx) -> Option<Str
     match v {
         Some(s) if !s.trim().is_empty() => Some(s),
         _ => {
-            ctx.push(ProblemCode::Field, format!("missing required field: {field}"));
+            ctx.push(
+                ProblemCode::Field,
+                format!("missing required field: {field}"),
+            );
             None
         }
     }
@@ -244,7 +270,10 @@ fn convert_links(raws: Vec<RawLink>, ctx: &mut Ctx) -> Vec<Link> {
             None => {
                 ctx.push(
                     ProblemCode::Field,
-                    format!("links[{i}]: unknown relation {:?}", raw.relation.as_deref().unwrap_or("")),
+                    format!(
+                        "links[{i}]: unknown relation {:?}",
+                        raw.relation.as_deref().unwrap_or("")
+                    ),
                 );
                 continue;
             }
@@ -256,7 +285,10 @@ fn convert_links(raws: Vec<RawLink>, ctx: &mut Ctx) -> Vec<Link> {
             Some("disputed") => Some(Confidence::Disputed),
             Some("speculative") => Some(Confidence::Speculative),
             Some(other) => {
-                ctx.push(ProblemCode::Field, format!("links[{i}]: unknown confidence {other:?}"));
+                ctx.push(
+                    ProblemCode::Field,
+                    format!("links[{i}]: unknown confidence {other:?}"),
+                );
                 None
             }
         };
@@ -277,11 +309,17 @@ fn build_event_date(raw: &RawEvent, ctx: &mut Ctx) -> Option<EventDate> {
     let empty = |o: &Option<String>| o.as_deref().is_none_or(|s| s.trim().is_empty());
     match (empty(&raw.date), empty(&raw.start_date)) {
         (false, false) => {
-            ctx.push(ProblemCode::DateInvariant, "event has both date and start_date (§5.1)");
+            ctx.push(
+                ProblemCode::DateInvariant,
+                "event has both date and start_date (§5.1)",
+            );
             None
         }
         (true, true) => {
-            ctx.push(ProblemCode::DateInvariant, "event has neither date nor start_date (§5.1)");
+            ctx.push(
+                ProblemCode::DateInvariant,
+                "event has neither date nor start_date (§5.1)",
+            );
             None
         }
         (false, true) => {
@@ -348,7 +386,10 @@ fn convert_entity(raw: RawEntity, body: &str, ctx: &mut Ctx) -> Option<Node> {
         Some("party") => EntityType::Party,
         Some("institution") => EntityType::Institution,
         Some(other) => {
-            ctx.push(ProblemCode::Field, format!("unknown entity type: {other:?}"));
+            ctx.push(
+                ProblemCode::Field,
+                format!("unknown entity type: {other:?}"),
+            );
             return None;
         }
         None => {
@@ -388,7 +429,10 @@ fn convert_claim(raw: RawClaim, body: &str, ctx: &mut Ctx) -> Option<Node> {
         Some("contested") => ClaimStatus::Contested,
         Some("refuted") => ClaimStatus::Refuted,
         Some(other) => {
-            ctx.push(ProblemCode::Field, format!("unknown claim status: {other:?}"));
+            ctx.push(
+                ProblemCode::Field,
+                format!("unknown claim status: {other:?}"),
+            );
             ClaimStatus::Open
         }
     };
@@ -529,7 +573,7 @@ mod tests {
 
     #[test]
     fn split_empty_body_and_eof_delimiter() {
-        let (yaml, body) = split_frontmatter("---\nkind: event\n---\n").unwrap();
+        let (_yaml, body) = split_frontmatter("---\nkind: event\n---\n").unwrap();
         assert_eq!(body, "");
         let (yaml2, body2) = split_frontmatter("---\nkind: event\n---").unwrap();
         assert_eq!(yaml2, "kind: event\n");
@@ -550,7 +594,7 @@ mod tests {
         assert_eq!(body, "text\n---\nmore\n");
     }
 
-    use crate::model::{Kind, Node, Relation};
+    use crate::model::{Node, Relation};
     use crate::problem::ProblemCode;
 
     const EVENT_OK: &str = "---\nkind: event\ntitle: \"ChatGPT launch\"\ndate: 2022-11-30\ntags: [ai]\nentities: [openai]\nlinks:\n  - to: gpt-4-release\n    relation: causes\n    confidence: likely\n---\nIt shipped.\n";
@@ -559,10 +603,15 @@ mod tests {
     fn parse_full_event() {
         let out = parse_node("chatgpt-launch", "events/chatgpt-launch.md", EVENT_OK);
         assert_eq!(out.problems, vec![]);
-        let Some(Node::Event(e)) = out.node else { panic!("{:?}", out.node) };
+        let Some(Node::Event(e)) = out.node else {
+            panic!("{:?}", out.node)
+        };
         assert_eq!(e.id, "chatgpt-launch");
         assert_eq!(e.title, "ChatGPT launch");
-        assert_eq!(e.date.span_start(), crate::edtf::days_from_epoch(2022, 11, 30));
+        assert_eq!(
+            e.date.span_start(),
+            crate::edtf::days_from_epoch(2022, 11, 30)
+        );
         assert_eq!(e.tags, vec!["ai"]);
         assert_eq!(e.entities, vec!["openai"]);
         assert_eq!(e.links.len(), 1);
@@ -574,11 +623,17 @@ mod tests {
     fn parse_all_other_kinds() {
         let doc = "---\nkind: document\ntitle: \"Attention Is All You Need\"\nurl: https://arxiv.org/abs/1706.03762\npublished_date: 2017-06-12\nsource: arXiv\n---\n";
         let out = parse_node("aiayn-paper", "documents/aiayn-paper.md", doc);
-        assert!(matches!(out.node, Some(Node::Document(_))), "{:?}", out.problems);
+        assert!(
+            matches!(out.node, Some(Node::Document(_))),
+            "{:?}",
+            out.problems
+        );
 
         let ent = "---\nkind: entity\nname: OpenAI\ntype: org\naliases: [Open AI]\n---\n";
         let out = parse_node("openai", "entities/openai.md", ent);
-        let Some(Node::Entity(e)) = out.node else { panic!("{:?}", out.problems) };
+        let Some(Node::Entity(e)) = out.node else {
+            panic!("{:?}", out.problems)
+        };
         assert_eq!(e.aliases, vec!["Open AI"]);
 
         let con = "---\nkind: concept\nname: Scaling laws\n---\n";
@@ -587,9 +642,12 @@ mod tests {
             Some(Node::Concept(_))
         ));
 
-        let clm = "---\nkind: claim\nstatement: \"Scaling drove LLM progress\"\nstatus: contested\n---\n";
+        let clm =
+            "---\nkind: claim\nstatement: \"Scaling drove LLM progress\"\nstatus: contested\n---\n";
         let out = parse_node("scaling-claim", "claims/scaling-claim.md", clm);
-        let Some(Node::Claim(c)) = out.node else { panic!("{:?}", out.problems) };
+        let Some(Node::Claim(c)) = out.node else {
+            panic!("{:?}", out.problems)
+        };
         assert_eq!(c.status, crate::model::ClaimStatus::Contested);
     }
 
@@ -597,15 +655,21 @@ mod tests {
     fn range_and_ongoing_events() {
         let r = "---\nkind: event\ntitle: The Emergency\nstart_date: 1975-06-25\nend_date: 1977-03-21\n---\n";
         let out = parse_node("emergency", "events/emergency.md", r);
-        let Some(Node::Event(e)) = out.node else { panic!() };
-        assert_eq!(e.date.span_end(), Some(crate::edtf::days_from_epoch(1977, 3, 21)));
+        let Some(Node::Event(e)) = out.node else {
+            panic!()
+        };
+        assert_eq!(
+            e.date.span_end(),
+            Some(crate::edtf::days_from_epoch(1977, 3, 21))
+        );
 
         for fragment in ["end_date: \"\"\n", ""] {
-            let y = format!(
-                "---\nkind: event\ntitle: War\nstart_date: 2022-02-24\n{fragment}---\n"
-            );
+            let y =
+                format!("---\nkind: event\ntitle: War\nstart_date: 2022-02-24\n{fragment}---\n");
             let out = parse_node("war", "events/war.md", &y);
-            let Some(Node::Event(e)) = out.node else { panic!("{:?}", out.problems) };
+            let Some(Node::Event(e)) = out.node else {
+                panic!("{:?}", out.problems)
+            };
             assert_eq!(e.date.span_end(), None, "for fragment {fragment:?}");
         }
     }
@@ -628,7 +692,8 @@ mod tests {
         assert!(out.node.is_none());
 
         let out = parse_node(
-            "x", "events/x.md",
+            "x",
+            "events/x.md",
             "---\nkind: event\ntitle: T\ndate: 1962\nstart_date: 1963\n---\n",
         );
         assert_eq!(out.problems[0].code, ProblemCode::DateInvariant);
@@ -637,17 +702,21 @@ mod tests {
         assert_eq!(out.problems[0].code, ProblemCode::DateInvariant);
 
         let out = parse_node(
-            "x", "events/x.md",
+            "x",
+            "events/x.md",
             "---\nkind: event\ntitle: T\ndate: 1962-13\n---\n",
         );
         assert_eq!(out.problems[0].code, ProblemCode::Edtf);
 
         let out = parse_node(
-            "x", "events/x.md",
+            "x",
+            "events/x.md",
             "---\nkind: event\ntitle: T\ndate: 1962\nlinks:\n  - to: y\n    relation: caused_by\n---\n",
         );
         assert_eq!(out.problems[0].code, ProblemCode::Field);
-        let Some(Node::Event(e)) = out.node else { panic!() };
+        let Some(Node::Event(e)) = out.node else {
+            panic!()
+        };
         assert!(e.links.is_empty());
     }
 
@@ -655,18 +724,32 @@ mod tests {
     fn serialize_round_trips_every_kind() {
         let inputs = [
             ("chatgpt-launch", "events/chatgpt-launch.md", EVENT_OK),
-            ("aiayn", "documents/aiayn.md",
-             "---\nkind: document\ntitle: Paper\nurl: https://example.com\nsource: arXiv\n---\nNotes.\n"),
-            ("openai", "entities/openai.md",
-             "---\nkind: entity\nname: OpenAI\ntype: org\naliases: [Open AI]\n---\n"),
-            ("scaling", "concepts/scaling.md", "---\nkind: concept\nname: Scaling\n---\n"),
-            ("claim-x", "claims/claim-x.md",
-             "---\nkind: claim\nstatement: S\nstatus: refuted\n---\nWhy.\n"),
+            (
+                "aiayn",
+                "documents/aiayn.md",
+                "---\nkind: document\ntitle: Paper\nurl: https://example.com\nsource: arXiv\n---\nNotes.\n",
+            ),
+            (
+                "openai",
+                "entities/openai.md",
+                "---\nkind: entity\nname: OpenAI\ntype: org\naliases: [Open AI]\n---\n",
+            ),
+            (
+                "scaling",
+                "concepts/scaling.md",
+                "---\nkind: concept\nname: Scaling\n---\n",
+            ),
+            (
+                "claim-x",
+                "claims/claim-x.md",
+                "---\nkind: claim\nstatement: S\nstatus: refuted\n---\nWhy.\n",
+            ),
         ];
         for (id, path, content) in inputs {
             let n1 = parse_node(id, path, content).node.unwrap();
             let written = serialize_node(&n1);
-            let n2 = parse_node(id, path, &written).node
+            let n2 = parse_node(id, path, &written)
+                .node
                 .unwrap_or_else(|| panic!("reparse failed for {id}:\n{written}"));
             assert_eq!(n1, n2, "round-trip mismatch for {id}");
         }
@@ -691,7 +774,10 @@ mod tests {
         let (yaml, _) = split_frontmatter(&written).unwrap();
         let map: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml).unwrap();
         let keys: Vec<&str> = map.iter().map(|(k, _)| k.as_str().unwrap()).collect();
-        assert_eq!(keys, vec!["kind", "title", "date", "tags", "entities", "links"]);
+        assert_eq!(
+            keys,
+            vec!["kind", "title", "date", "tags", "entities", "links"]
+        );
     }
 
     #[test]
@@ -700,19 +786,26 @@ mod tests {
         let n = parse_node("war", "events/war.md", y).node.unwrap();
         let written = serialize_node(&n);
         assert!(written.contains("start_date: 2022-02-24"));
-        assert!(written.contains("end_date: \"\"") || written.contains("end_date: ''"),
-                "ongoing must serialize an explicit empty end_date:\n{written}");
+        assert!(
+            written.contains("end_date: \"\"") || written.contains("end_date: ''"),
+            "ongoing must serialize an explicit empty end_date:\n{written}"
+        );
     }
 
     #[test]
     fn unknown_fields_are_preserved_in_extra() {
         let y = "---\nkind: concept\nname: X\nmy_custom: keepme\n---\n";
         let out = parse_node("x", "concepts/x.md", y);
-        let Some(Node::Concept(c)) = out.node else { panic!("{:?}", out.problems) };
+        let Some(Node::Concept(c)) = out.node else {
+            panic!("{:?}", out.problems)
+        };
         assert_eq!(
             c.extra.get("my_custom").and_then(|v| v.as_str()),
             Some("keepme")
         );
-        assert!(!c.extra.contains_key("kind"), "kind must not leak into extras");
+        assert!(
+            !c.extra.contains_key("kind"),
+            "kind must not leak into extras"
+        );
     }
 }
