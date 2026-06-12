@@ -7,3 +7,4 @@ pub mod model;
 pub mod problem;
 pub mod slug;
 pub mod validate;
+pub mod vault;
