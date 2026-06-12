@@ -1,6 +1,10 @@
 //! SQLite index over the vault: a rebuildable cache, never authoritative (SD-6).
 //! Depends on chronos-core; reads vault files, never writes them (SD-2.3).
 
+pub mod schema;
+
+pub use schema::{INDEX_SCHEMA_VERSION, Index, IndexError};
+
 #[cfg(test)]
 pub(crate) mod testutil {
     use chronos_core::vault::Vault;
