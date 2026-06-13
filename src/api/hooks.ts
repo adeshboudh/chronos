@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands } from "./client";
 import { keys } from "./keys";
-import type { Draft, NodeDetail } from "./client";
+import type { Draft, NodeDetail, Filters, TimelineWindow } from "./client";
 
 // unwrap the tauri-specta Result envelope
 async function unwrap<T>(
@@ -64,5 +64,15 @@ export function useReindex() {
   return useMutation({
     mutationFn: () => unwrap(commands.reindex(false)),
     onSuccess: () => qc.invalidateQueries(),
+  });
+}
+
+export function useTimeline(window: TimelineWindow, filters?: Filters, enabled = true) {
+  return useQuery({
+    queryKey: keys.timeline(window, filters ? JSON.stringify(filters) : ""),
+    queryFn: () => unwrap(commands.queryTimeline(window, filters ?? null, "raw")),
+    enabled,
+    // keepPreviousData (v5): show the last slice while the next window loads → no flicker on pan.
+    placeholderData: (prev) => prev,
   });
 }
