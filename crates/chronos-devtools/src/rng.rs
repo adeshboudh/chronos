@@ -27,7 +27,8 @@ impl Rng {
     /// Inclusive range `[lo, hi]`.
     pub fn range_i64(&mut self, lo: i64, hi: i64) -> i64 {
         debug_assert!(lo <= hi);
-        let span = (hi - lo + 1) as u64;
+        // Cast to i128 before subtraction to avoid overflow at i64 boundaries.
+        let span = ((hi as i128) - (lo as i128) + 1) as u64;
         lo + (self.below(span) as i64)
     }
 
