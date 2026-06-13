@@ -27,7 +27,8 @@ fn main() {
     #[cfg(debug_assertions)]
     builder
         .export(
-            specta_typescript::Typescript::default(),
+            specta_typescript::Typescript::default()
+                .bigint(specta_typescript::BigIntExportBehavior::Number),
             "../src/bindings.ts",
         )
         .expect("Failed to export typescript bindings");
@@ -59,4 +60,32 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error running tauri");
+}
+
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::list_nodes,
+            commands::get_node,
+            commands::list_problems,
+            commands::reindex,
+            commands::upsert_node,
+            commands::delete_node,
+            commands::attach_file,
+        ])
+        .events(collect_events![
+            events::VaultChanged,
+            events::ProblemsUpdated,
+        ])
+}
+
+#[test]
+fn export_bindings() {
+    specta_builder()
+        .export(
+            specta_typescript::Typescript::default()
+                .bigint(specta_typescript::BigIntExportBehavior::Number),
+            "../src/bindings.ts",
+        )
+        .expect("failed to export bindings.ts");
 }
