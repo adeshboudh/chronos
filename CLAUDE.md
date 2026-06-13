@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository State
 
-Chronos has a Cargo workspace with `crates/chronos-core` (domain crate) and `crates/chronos-index` (SQLite index crate) — M0 backend complete. No Tauri shell or frontend yet.
+Chronos has a Cargo workspace with `crates/chronos-core` (domain crate), `crates/chronos-index` (SQLite index crate), `crates/chronos-devtools` (synthetic vault generator), and `src-tauri` (Tauri shell) — M0 + M1 Plan 1 complete. React + TypeScript frontend scaffolded in `src/`.
 
 Two canonical documents, in order of authority:
 
@@ -72,4 +72,5 @@ make check         # tsc --noEmit
 make build         # regenerate bindings + vite build + cargo build
 make bindings      # regenerate src/bindings.ts from Rust types
 make dev           # run Tauri app (set CHRONOS_VAULT or uses XDG default)
+make gen-vault     # generate 5k synthetic vault (uses CHRONOS_VAULT or /tmp/chronos-5k)
 ```
