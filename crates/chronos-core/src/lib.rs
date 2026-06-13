@@ -12,8 +12,9 @@ pub mod vault;
 pub use edtf::{DateInput, Edtf, EdtfError, Precision, days_from_epoch, parse_input};
 pub use frontmatter::{ParseOutcome, parse_node, serialize_node};
 pub use model::{
-    Claim, ClaimStatus, Concept, Confidence, Document, Entity, EntityType, Event, EventDate,
-    Extras, Kind, Link, Node, Relation,
+    Claim, ClaimStatus, Concept, Confidence, Document, Draft, DraftClaim, DraftConcept,
+    DraftDocument, DraftEntity, DraftEvent, Entity, EntityType, Event, EventDate, Extras, Kind,
+    Link, Node, Relation, Slug,
 };
 pub use problem::{Problem, ProblemCode, Severity};
 pub use slug::{dedupe, slugify};

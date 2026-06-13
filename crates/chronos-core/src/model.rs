@@ -221,6 +221,88 @@ pub enum EventDate {
     Range { start: Edtf, end: Option<Edtf> },
 }
 
+/// `EventDate` serializes as `{"date": "..."}` for a point or
+/// `{"start_date": "...", "end_date": "..."}` for a range. Ongoing ranges omit
+/// `end_date` entirely. This mirrors the frontmatter shape so Tauri commands
+/// can accept the same structure the UI builds from parsed nodes.
+impl Serialize for EventDate {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self {
+            EventDate::Point(e) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("date", e.raw())?;
+                m.end()
+            }
+            EventDate::Range { start, end } => {
+                let count = if end.is_some() { 2 } else { 1 };
+                let mut m = s.serialize_map(Some(count + 1))?;
+                m.serialize_entry("start_date", start.raw())?;
+                if let Some(e) = end {
+                    m.serialize_entry("end_date", e.raw())?;
+                }
+                m.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for EventDate {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{self, MapAccess, Visitor};
+        use std::fmt;
+
+        struct EventDateVisitor;
+
+        impl<'de> Visitor<'de> for EventDateVisitor {
+            type Value = EventDate;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "an object with 'date' or 'start_date'")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut date: Option<String> = None;
+                let mut start_date: Option<String> = None;
+                let mut end_date: Option<String> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "date" => date = Some(map.next_value()?),
+                        "start_date" => start_date = Some(map.next_value()?),
+                        "end_date" => end_date = Some(map.next_value()?),
+                        _ => { let _: serde::de::IgnoredAny = map.next_value()?; }
+                    }
+                }
+
+                let parse = |s: &str| -> Result<Edtf, A::Error> {
+                    Edtf::parse(s).map_err(de::Error::custom)
+                };
+
+                match (date, start_date) {
+                    (Some(d), None) => Ok(EventDate::Point(parse(&d)?)),
+                    (None, Some(s)) => {
+                        let start = parse(&s)?;
+                        let end = end_date.as_deref()
+                            .filter(|e| !e.trim().is_empty())
+                            .map(parse)
+                            .transpose()?;
+                        Ok(EventDate::Range { start, end })
+                    }
+                    (Some(_), Some(_)) => Err(de::Error::custom(
+                        "event has both 'date' and 'start_date'",
+                    )),
+                    (None, None) => Err(de::Error::custom(
+                        "event has neither 'date' nor 'start_date'",
+                    )),
+                }
+            }
+        }
+
+        d.deserialize_map(EventDateVisitor)
+    }
+}
+
 impl EventDate {
     pub fn span_start(&self) -> i64 {
         match self {
@@ -376,6 +458,203 @@ impl Node {
     }
 }
 
+pub type Slug = String;
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct DraftEvent {
+    pub id: Option<Slug>,
+    pub title: String,
+    pub date: EventDate,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub entities: Vec<Slug>,
+    #[serde(default)]
+    pub concepts: Vec<Slug>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(flatten)]
+    #[specta(skip)]
+    pub extra: Extras,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct DraftDocument {
+    pub id: Option<Slug>,
+    pub title: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub archived_url: Option<String>,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub published_date: Option<Edtf>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(flatten)]
+    #[specta(skip)]
+    pub extra: Extras,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct DraftEntity {
+    pub id: Option<Slug>,
+    pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub entity_type: Option<EntityType>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(flatten)]
+    #[specta(skip)]
+    pub extra: Extras,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct DraftConcept {
+    pub id: Option<Slug>,
+    pub name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(flatten)]
+    #[specta(skip)]
+    pub extra: Extras,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct DraftClaim {
+    pub id: Option<Slug>,
+    pub statement: String,
+    pub status: Option<ClaimStatus>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(flatten)]
+    #[specta(skip)]
+    pub extra: Extras,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Draft {
+    Event(DraftEvent),
+    Document(DraftDocument),
+    Entity(DraftEntity),
+    Concept(DraftConcept),
+    Claim(DraftClaim),
+}
+
+impl Draft {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Draft::Event(_) => Kind::Event,
+            Draft::Document(_) => Kind::Document,
+            Draft::Entity(_) => Kind::Entity,
+            Draft::Concept(_) => Kind::Concept,
+            Draft::Claim(_) => Kind::Claim,
+        }
+    }
+
+    pub fn existing_id(&self) -> Option<&str> {
+        match self {
+            Draft::Event(d) => d.id.as_deref(),
+            Draft::Document(d) => d.id.as_deref(),
+            Draft::Entity(d) => d.id.as_deref(),
+            Draft::Concept(d) => d.id.as_deref(),
+            Draft::Claim(d) => d.id.as_deref(),
+        }
+    }
+
+    /// Returns the human-readable string to slugify when no `id` is set.
+    /// Event/Document → `title`; Entity/Concept → `name`; Claim → `statement`.
+    pub fn slug_source(&self) -> &str {
+        match self {
+            Draft::Event(d) => &d.title,
+            Draft::Document(d) => &d.title,
+            Draft::Entity(d) => &d.name,
+            Draft::Concept(d) => &d.name,
+            Draft::Claim(d) => &d.statement,
+        }
+    }
+
+    /// Consume the Draft and produce a fully-formed `Node` with the given `id`.
+    pub fn into_node(self, id: Slug) -> Node {
+        match self {
+            Draft::Event(d) => Node::Event(Event {
+                id,
+                title: d.title,
+                date: d.date,
+                tags: d.tags,
+                entities: d.entities,
+                concepts: d.concepts,
+                links: d.links,
+                body: d.body,
+                extra: d.extra,
+            }),
+            Draft::Document(d) => Node::Document(Document {
+                id,
+                title: d.title,
+                url: d.url,
+                archived_url: d.archived_url,
+                file_path: d.file_path,
+                published_date: d.published_date,
+                source: d.source,
+                tags: d.tags,
+                links: d.links,
+                body: d.body,
+                extra: d.extra,
+            }),
+            Draft::Entity(d) => Node::Entity(Entity {
+                id,
+                name: d.name,
+                aliases: d.aliases,
+                entity_type: d.entity_type.unwrap_or(EntityType::Person),
+                tags: d.tags,
+                links: d.links,
+                body: d.body,
+                extra: d.extra,
+            }),
+            Draft::Concept(d) => Node::Concept(Concept {
+                id,
+                name: d.name,
+                tags: d.tags,
+                links: d.links,
+                body: d.body,
+                extra: d.extra,
+            }),
+            Draft::Claim(d) => Node::Claim(Claim {
+                id,
+                statement: d.statement,
+                status: d.status.unwrap_or(ClaimStatus::Open),
+                tags: d.tags,
+                links: d.links,
+                body: d.body,
+                extra: d.extra,
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,5 +782,72 @@ mod tests {
         assert_eq!(EntityType::Institution.as_str(), "institution");
         assert_eq!(ClaimStatus::Contested.as_str(), "contested");
         assert_eq!(ClaimStatus::Open.as_str(), "open");
+    }
+
+    #[test]
+    fn draft_event_into_node_assigns_id_and_preserves_fields() {
+        let d = Draft::Event(DraftEvent {
+            id: None,
+            title: "Fall of Rome".into(),
+            date: EventDate::Point(Edtf::parse("0476").unwrap()),
+            tags: vec!["antiquity".into()],
+            entities: vec![],
+            concepts: vec![],
+            links: vec![],
+            body: "body text".into(),
+            extra: Default::default(),
+        });
+        assert_eq!(d.kind(), Kind::Event);
+        let node = d.into_node("fall-of-rome".to_string());
+        assert_eq!(node.id(), "fall-of-rome");
+        assert_eq!(node.title(), "Fall of Rome");
+        assert_eq!(node.body(), "body text");
+        assert_eq!(node.kind(), Kind::Event);
+    }
+
+    #[test]
+    fn draft_existing_id_preserved() {
+        let d = Draft::Event(DraftEvent {
+            id: Some("existing-id".into()),
+            title: "T".into(),
+            date: EventDate::Point(Edtf::parse("2000").unwrap()),
+            tags: vec![],
+            entities: vec![],
+            concepts: vec![],
+            links: vec![],
+            body: String::new(),
+            extra: Default::default(),
+        });
+        assert_eq!(d.existing_id(), Some("existing-id"));
+        assert_eq!(d.slug_source(), "T");
+    }
+
+    #[test]
+    fn draft_slug_source_uses_name_for_entity() {
+        let d = Draft::Entity(DraftEntity {
+            id: None,
+            name: "Julius Caesar".into(),
+            entity_type: None,
+            aliases: vec![],
+            tags: vec![],
+            links: vec![],
+            body: String::new(),
+            extra: Default::default(),
+        });
+        assert_eq!(d.slug_source(), "Julius Caesar");
+    }
+
+    #[test]
+    fn draft_slug_source_uses_statement_for_claim() {
+        let d = Draft::Claim(DraftClaim {
+            id: None,
+            statement: "Rome fell due to overextension".into(),
+            status: None,
+            tags: vec![],
+            links: vec![],
+            body: String::new(),
+            extra: Default::default(),
+        });
+        assert_eq!(d.slug_source(), "Rome fell due to overextension");
     }
 }

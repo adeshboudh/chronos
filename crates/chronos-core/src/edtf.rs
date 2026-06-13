@@ -242,6 +242,20 @@ impl Edtf {
     }
 }
 
+/// `Edtf` serializes as its raw EDTF string and deserializes by parsing.
+impl Serialize for Edtf {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.raw)
+    }
+}
+
+impl<'de> Deserialize<'de> for Edtf {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Edtf::parse(&s).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Specta sees `Edtf` as a plain `String` on the TypeScript boundary (the raw
 /// EDTF token, e.g. `"1947-08-15"` or `"194X~"`). Private fields make derive
 /// impractical; this manual impl is the canonical solution (SD-A1).
