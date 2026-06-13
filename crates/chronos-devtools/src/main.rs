@@ -1,14 +1,10 @@
-mod generator;
-mod rng;
+use chronos_devtools::generator::{generate, GenConfig, GenPlan};
 
 use std::fs;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-
 use chronos_core::serialize_node;
-
-use crate::generator::{generate, GenConfig};
 
 #[derive(Parser)]
 #[command(name = "chronos-devtools")]
@@ -52,7 +48,7 @@ fn main() {
     }
 }
 
-fn write_vault(root: &PathBuf, plan: &crate::generator::GenPlan) {
+fn write_vault(root: &PathBuf, plan: &GenPlan) {
     // Vault skeleton.
     for dir in ["events", "documents", "entities", "concepts", "claims", "assets", ".vault"] {
         fs::create_dir_all(root.join(dir)).expect("create vault dir");

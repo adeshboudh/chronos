@@ -3,6 +3,10 @@ name = "chronos-devtools"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "chronos_devtools"
+path = "src/lib.rs"
+
 [[bin]]
 name = "chronos-devtools"
 path = "src/main.rs"
@@ -10,3 +14,7 @@ path = "src/main.rs"
 [dependencies]
 chronos-core = { path = "../chronos-core" }
 clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+chronos-index = { path = "../chronos-index" }
+tempfile = "3"
