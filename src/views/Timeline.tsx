@@ -44,10 +44,13 @@ export function Timeline() {
   const fetchWindow = useMemo(() => quantizeWindow(vp), [vp]);
   const { data } = useTimeline(fetchWindow, undefined, size.width > 0);
 
-  const plan = useMemo(
-    () => (size.width > 0 && data ? buildRenderPlan(data.marks, vp) : null),
-    [data, vp, size.width],
-  );
+  const plan = useMemo(() => {
+    if (!(size.width > 0 && data)) return null;
+    const t0 = performance.now();
+    const p = buildRenderPlan(data.marks, vp);
+    if (import.meta.env.DEV) console.log("pipeline ms:", (performance.now() - t0).toFixed(2), "marks:", data.marks.length);
+    return p;
+  }, [data, vp, size.width]);
 
   // Draw on a rAF tick whenever the plan or selection changes.
   useEffect(() => {
