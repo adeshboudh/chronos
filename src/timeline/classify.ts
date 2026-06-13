@@ -5,4 +5,4 @@ export const isSpan = (m: TimelineMark): boolean => m.ongoing || m.sort_key_end 
 
 /** A mark renders with soft/gradient styling when it is approximate or low-precision. */
 export const isFuzzy = (m: TimelineMark): boolean =>
-  m.circa || (m.precision != null && m.precision !== "day");
+  m.circa || (m.precision !== null && m.precision !== "day");

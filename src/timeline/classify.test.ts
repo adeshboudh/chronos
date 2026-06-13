@@ -20,5 +20,7 @@ describe("classify", () => {
     expect(isFuzzy(pt("b", 0, "day", true))).toBe(true);   // circa
     expect(isFuzzy(pt("c", 0, "decade", false))).toBe(true);
     expect(isFuzzy(pt("d", 0, "century", false))).toBe(true);
+    const nullPrec: TimelineMark = { id: "e", kind: "event", title: "e", sort_key: 0, sort_key_end: 0, ongoing: false, precision: null, circa: false };
+    expect(isFuzzy(nullPrec)).toBe(false); // null precision → not fuzzy
   });
 });
