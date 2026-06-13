@@ -10,6 +10,21 @@ pub use queries::{Filters, NodeRecord, NodeSummary, Page, ResolvedLink};
 pub use schema::{INDEX_SCHEMA_VERSION, Index, IndexError};
 
 #[cfg(test)]
+mod specta_smoke {
+    use specta::Type;
+    fn assert_type<T: Type>() {}
+    #[test]
+    fn query_types_implement_specta_type() {
+        assert_type::<crate::NodeSummary>();
+        assert_type::<crate::NodeRecord>();
+        assert_type::<crate::ResolvedLink>();
+        assert_type::<crate::Filters>();
+        assert_type::<crate::IndexReport>();
+        assert_type::<crate::Page<crate::NodeSummary>>();
+    }
+}
+
+#[cfg(test)]
 pub(crate) mod testutil {
     use chronos_core::vault::Vault;
 
