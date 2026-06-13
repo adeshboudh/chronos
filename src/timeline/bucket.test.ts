@@ -19,4 +19,7 @@ describe("bucketize", () => {
     const buckets = bucketize([pt("late", 300), pt("early", 0)], vp);
     expect(buckets.map((b) => b.index)).toEqual([0, 1]); // 300/240 → index 1
   });
+  it("returns empty for zero-width buckets", () => {
+    expect(bucketize([pt("a", 0)], { ...vp, dpp: 0 })).toEqual([]);
+  });
 });
