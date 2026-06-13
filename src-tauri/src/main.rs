@@ -1,0 +1,91 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod dto;
+mod error;
+mod events;
+mod state;
+
+use tauri_specta::{collect_commands, collect_events, Builder};
+
+fn main() {
+    let builder = Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::list_nodes,
+            commands::get_node,
+            commands::list_problems,
+            commands::reindex,
+            commands::upsert_node,
+            commands::delete_node,
+            commands::attach_file,
+        ])
+        .events(collect_events![
+            events::VaultChanged,
+            events::ProblemsUpdated,
+        ]);
+
+    #[cfg(debug_assertions)]
+    builder
+        .export(
+            specta_typescript::Typescript::default()
+                .bigint(specta_typescript::BigIntExportBehavior::Number),
+            "../src/bindings.ts",
+        )
+        .expect("Failed to export typescript bindings");
+
+    let vault_root = std::env::var("CHRONOS_VAULT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            let data = std::env::var("XDG_DATA_HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| {
+                    std::path::PathBuf::from(
+                        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+                    )
+                    .join(".local/share")
+                });
+            data.join("chronos-vault")
+        });
+
+    let handle = state::VaultHandle::bootstrap(vault_root).expect("vault bootstrap");
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(handle)
+        .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app);
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error running tauri");
+}
+
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::list_nodes,
+            commands::get_node,
+            commands::list_problems,
+            commands::reindex,
+            commands::upsert_node,
+            commands::delete_node,
+            commands::attach_file,
+        ])
+        .events(collect_events![
+            events::VaultChanged,
+            events::ProblemsUpdated,
+        ])
+}
+
+#[test]
+fn export_bindings() {
+    specta_builder()
+        .export(
+            specta_typescript::Typescript::default()
+                .bigint(specta_typescript::BigIntExportBehavior::Number),
+            "../src/bindings.ts",
+        )
+        .expect("failed to export bindings.ts");
+}

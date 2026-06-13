@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// SD-5.4 problem codes. `E_*` are errors, `W_*` warnings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum ProblemCode {
     #[serde(rename = "E_YAML_PARSE")]
     YamlParse,
@@ -25,7 +25,7 @@ pub enum ProblemCode {
     AssetMissing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
@@ -82,7 +82,7 @@ impl Severity {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct Problem {
     pub code: ProblemCode,
     /// Denormalized copy of `code.severity()` (filled by `Problem::new`);

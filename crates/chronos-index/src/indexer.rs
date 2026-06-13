@@ -20,7 +20,7 @@ pub struct FileRecord<'a> {
     pub content: &'a str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, specta::Type)]
 pub struct IndexReport {
     pub indexed: usize,
     pub removed: usize,

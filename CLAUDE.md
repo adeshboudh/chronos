@@ -63,12 +63,13 @@ Excluded from v1: AI features, cloud sync, collaboration, imports, mobile, citat
 ## Commands
 
 ```bash
-# Run tests (no Tauri build required)
-cargo test -p chronos-core -p chronos-index
-
-# Lint
-cargo clippy -p chronos-core -p chronos-index --all-targets -- -D warnings
-
-# Format
-cargo fmt -p chronos-core -p chronos-index
+make test          # all Rust + frontend tests
+make test-rust     # cargo test --lib (core + index + app, no Tauri display needed)
+make test-frontend # vitest
+make lint          # clippy -D warnings across all crates
+make fmt           # cargo fmt
+make check         # tsc --noEmit
+make build         # regenerate bindings + vite build + cargo build
+make bindings      # regenerate src/bindings.ts from Rust types
+make dev           # run Tauri app (set CHRONOS_VAULT or uses XDG default)
 ```

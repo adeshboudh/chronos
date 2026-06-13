@@ -9,7 +9,7 @@ use crate::schema::{Index, IndexError};
 
 /// The one filter payload shared by list_nodes / query_timeline / search and
 /// persisted by a Lens (SD-6.3).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct Filters {
     #[serde(default)]
     pub tags: Vec<String>,
@@ -19,7 +19,7 @@ pub struct Filters {
     pub concepts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct NodeSummary {
     pub id: String,
     pub kind: String,
@@ -35,8 +35,8 @@ pub struct NodeSummary {
     pub file_path: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Page<T> {
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct Page<T: serde::Serialize + specta::Type> {
     pub items: Vec<T>,
     pub total: i64,
 }
@@ -65,7 +65,7 @@ pub(crate) fn row_to_summary(r: &rusqlite::Row) -> Result<NodeSummary, rusqlite:
 
 /// One edge as the Detail panel renders it: the other endpoint resolved to a
 /// title when it exists (SD-7.2 get_node).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct ResolvedLink {
     pub other_id: String,
     /// None = dangling target.
@@ -80,7 +80,7 @@ pub struct ResolvedLink {
 
 /// Indexed node detail. The markdown body is NOT here — bodies live in files
 /// and FTS only (SD-6.2); plan 3's get_node command reads the file for it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
 pub struct NodeRecord {
     pub summary: NodeSummary,
     pub entities: Vec<String>,

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/chronos-core", "crates/chronos-index"]
+members = ["crates/chronos-core", "crates/chronos-index", "src-tauri"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -8,3 +8,4 @@ serde_json = "1"
 serde_yaml_ng = "0.10"
 thiserror = "2"
 deunicode = "1"
+specta = { version = "=2.0.0-rc.22", features = ["derive", "serde", "serde_json"] }
