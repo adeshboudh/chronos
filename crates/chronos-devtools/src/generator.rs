@@ -42,7 +42,7 @@ pub fn gen_date_raw_in(r: &mut Rng, lo: i64, hi: i64, bce: bool) -> String {
         80..=86 => {
             // Decade: parser requires exactly 3 digits then 'X' = 4 chars total, e.g. "194X".
             // Only emit for years 100..=9999 to guarantee exactly 3-digit decade prefix.
-            if year >= 100 && year <= 9999 {
+            if (100..=9999).contains(&year) {
                 format!("{:03}X", year / 10)
             } else {
                 yf // fallback to plain year for BCE or out-of-range
@@ -51,7 +51,7 @@ pub fn gen_date_raw_in(r: &mut Rng, lo: i64, hi: i64, bce: bool) -> String {
         87..=90 => {
             // Century: parser requires exactly 2 digits then "XX" = 4 chars total, e.g. "19XX".
             // Only emit for years 100..=9999 to guarantee exactly 2-digit century prefix.
-            if year >= 100 && year <= 9999 {
+            if (100..=9999).contains(&year) {
                 format!("{:02}XX", year / 100)
             } else {
                 yf // fallback for BCE or out-of-range
@@ -183,8 +183,7 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
     // Build edges only after all event ids exist, so targets resolve.
     use chronos_core::model::{Link, Relation};
 
-    let n = events.len();
-    for i in 0..n {
+    for (i, event) in events.iter_mut().enumerate() {
         let mut links: Vec<Link> = Vec::new();
         // causes: chain to an earlier event ~30% of the time.
         if i > 0 && r.chance(30) {
@@ -224,7 +223,7 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
                 extra: Default::default(),
             });
         }
-        events[i].links = links;
+        event.links = links;
     }
 
     // Push events into nodes.

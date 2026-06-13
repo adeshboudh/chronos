@@ -1,12 +1,13 @@
 .PHONY: test test-rust test-frontend lint fmt build build-frontend \
-        bindings dev clean check
+        bindings dev clean check gen-vault
 
 # ── test ─────────────────────────────────────────────────────────────────────
 
 test: test-rust test-frontend
 
 test-rust:
-	cargo test -p chronos-core -p chronos-index -p chronos-app --lib
+	cargo test -p chronos-core -p chronos-index -p chronos-app -p chronos-devtools --lib
+	cargo test -p chronos-devtools --test index_smoke
 
 test-frontend:
 	npm run test
@@ -14,10 +15,10 @@ test-frontend:
 # ── lint + format ─────────────────────────────────────────────────────────────
 
 lint:
-	cargo clippy -p chronos-core -p chronos-index -p chronos-app --all-targets -- -D warnings
+	cargo clippy -p chronos-core -p chronos-index -p chronos-app -p chronos-devtools --all-targets -- -D warnings
 
 fmt:
-	cargo fmt -p chronos-core -p chronos-index -p chronos-app
+	cargo fmt -p chronos-core -p chronos-index -p chronos-app -p chronos-devtools
 
 # ── type-check (frontend) ─────────────────────────────────────────────────────
 
@@ -42,6 +43,11 @@ bindings:
 dev:
 	CHRONOS_VAULT=$${CHRONOS_VAULT:-$$HOME/.local/share/chronos-vault} \
 	  cargo tauri dev
+
+# ── gen-vault: generate 5k synthetic vault for the M1 spike ──────────────────
+
+gen-vault:
+	cargo run -p chronos-devtools -- gen --events 5000 --bce --seed 1 --out $${CHRONOS_VAULT:-/tmp/chronos-5k}
 
 # ── clean ─────────────────────────────────────────────────────────────────────
 
