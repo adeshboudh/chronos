@@ -274,6 +274,89 @@ impl crate::schema::Index {
         tx.commit()?;
         Ok(IndexReport { indexed, removed: 0, problem_count })
     }
+
+    /// Diff (file_path, mtime) vault vs nodes table; reparse changed/new,
+    /// delete vanished, revalidate cross-file problems (SD-6.1). Also the
+    /// write-through path after app saves (plan decision 3).
+    pub fn incremental(&mut self, vault: &chronos_core::vault::Vault) -> Result<IndexReport, crate::schema::IndexError> {
+        let entries = vault.scan()?;
+        let dups = duplicate_ids(&entries);
+        let tx = self.conn.transaction()?;
+
+        // current state: file_path -> (id, mtime)
+        let mut by_path: HashMap<String, (String, i64)> = {
+            let mut stmt = tx.prepare("SELECT file_path, id, mtime FROM nodes")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let scan_paths: HashSet<&str> =
+            entries.iter().map(|e| e.rel_path.as_str()).collect();
+
+        // removals first: collect paths to remove to avoid borrow conflict
+        let to_remove: Vec<_> = by_path
+            .keys()
+            .filter(|p| !scan_paths.contains(p.as_str()))
+            .cloned()
+            .collect();
+        let mut removed = 0;
+        for path in &to_remove {
+            let id = by_path[path].0.clone();
+            delete_file_rows(&tx, &id, path)?;
+            by_path.remove(path);
+            removed += 1;
+        }
+        // problems of vanished files that never had a nodes row (parse failures)
+        let problem_paths: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT DISTINCT file_path FROM problems")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for path in problem_paths {
+            if !scan_paths.contains(path.as_str()) {
+                let id = path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&path)
+                    .trim_end_matches(".md");
+                delete_file_rows(&tx, id, &path)?;
+            }
+        }
+
+        let mut indexed = 0;
+        for entry in &entries {
+            if dups.contains(&entry.id) {
+                delete_file_rows(&tx, &entry.id, &entry.rel_path)?;
+                insert_problem(&tx, &slug_dup_problem(entry))?;
+                continue;
+            }
+            match by_path.remove(&entry.rel_path) {
+                Some((_, mtime)) if mtime == entry.mtime => {} // unchanged
+                _ => {
+                    let content = fs::read_to_string(&entry.path)?;
+                    let made_node = write_file_rows(
+                        &tx,
+                        &FileRecord {
+                            id: &entry.id,
+                            rel_path: &entry.rel_path,
+                            mtime: entry.mtime,
+                            content: &content,
+                        },
+                    )?;
+                    if made_node {
+                        indexed += 1;
+                    }
+                }
+            }
+        }
+
+        revalidate_cross(&tx, vault)?;
+        let problem_count: usize =
+            tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
+        tx.commit()?;
+        Ok(IndexReport { indexed, removed, problem_count })
+    }
 }
 
 /// Delete + recompute every cross-file problem (plan decision 1).
@@ -877,5 +960,109 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM nodes WHERE id='launch'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn incremental_noop_when_nothing_changed() {
+        let (_dir, vault) = crate::testutil::vault_with(&sample_files());
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+        let report = index.incremental(&vault).unwrap();
+        assert_eq!((report.indexed, report.removed), (0, 0));
+    }
+
+    #[test]
+    fn incremental_picks_up_modify_add_remove() {
+        let (dir, vault) = crate::testutil::vault_with(&sample_files());
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+
+        // modify (force-mtime-diff: second-granularity mtimes may not tick)
+        std::fs::write(
+            dir.path().join("events/pyramid.md"),
+            "---\nkind: event\ntitle: Great Pyramid\ndate: \"-2599\"\n---\n",
+        )
+        .unwrap();
+        index
+            .conn
+            .execute("UPDATE nodes SET mtime = mtime - 10 WHERE id='pyramid'", [])
+            .unwrap();
+        // add
+        std::fs::write(
+            dir.path().join("concepts/scaling.md"),
+            "---\nkind: concept\nname: Scaling\n---\n",
+        )
+        .unwrap();
+        // remove
+        std::fs::remove_file(dir.path().join("entities/openai.md")).unwrap();
+
+        let report = index.incremental(&vault).unwrap();
+        assert_eq!(report.indexed, 2, "pyramid + scaling");
+        assert_eq!(report.removed, 1, "openai");
+
+        let title: String = index
+            .conn
+            .query_row("SELECT title FROM nodes WHERE id='pyramid'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "Great Pyramid");
+        // launch's entities: [openai] now dangles — cross pass reran
+        let dangle: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM problems WHERE code='E_LINK_DANGLING'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dangle, 1);
+    }
+
+    #[test]
+    fn incremental_clears_problems_of_removed_broken_file() {
+        let (dir, vault) = crate::testutil::vault_with(&sample_files());
+        let mut index = Index::open_in_memory().unwrap();
+        let report = index.full_build(&vault).unwrap();
+        assert_eq!(report.problem_count, 1, "broken.md yaml problem");
+
+        std::fs::remove_file(dir.path().join("events/broken.md")).unwrap();
+        let report = index.incremental(&vault).unwrap();
+        assert_eq!(report.problem_count, 0, "{:?}", codes(&index));
+        // its FTS fallback row is gone too
+        let fts: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM node_fts WHERE id='broken'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fts, 0);
+    }
+
+    #[test]
+    fn incremental_handles_kind_move() {
+        let (dir, vault) = crate::testutil::vault_with(&sample_files());
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+
+        // events/pyramid.md -> concepts/pyramid.md (hand-edit scenario)
+        std::fs::remove_file(dir.path().join("events/pyramid.md")).unwrap();
+        std::fs::write(
+            dir.path().join("concepts/pyramid.md"),
+            "---\nkind: concept\nname: Pyramid\n---\n",
+        )
+        .unwrap();
+        index.incremental(&vault).unwrap();
+        let (kind, path): (String, String) = index
+            .conn
+            .query_row(
+                "SELECT kind, file_path FROM nodes WHERE id='pyramid'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kind, "concept");
+        assert_eq!(path, "concepts/pyramid.md");
+        let n: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM nodes WHERE id='pyramid'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "exactly one row after the move");
     }
 }
