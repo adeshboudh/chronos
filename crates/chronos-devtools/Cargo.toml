@@ -1,0 +1,12 @@
+[package]
+name = "chronos-devtools"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "chronos-devtools"
+path = "src/main.rs"
+
+[dependencies]
+chronos-core = { path = "../chronos-core" }
+clap = { version = "4", features = ["derive"] }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/chronos-core", "crates/chronos-index", "src-tauri"]
+members = ["crates/chronos-core", "crates/chronos-index", "crates/chronos-devtools", "src-tauri"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
