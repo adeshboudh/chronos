@@ -3,7 +3,7 @@ use chronos_core::Problem;
 use chronos_index::{Filters, IndexReport, NodeSummary, Page};
 use tauri::State;
 
-use crate::dto::{assemble, NodeDetail};
+use crate::dto::{assemble, DeleteReport, NodeDetail};
 use crate::error::ApiError;
 use crate::state::VaultHandle;
 
@@ -40,6 +40,135 @@ pub fn reindex_impl(h: &VaultHandle, full: bool) -> Result<IndexReport, ApiError
     Ok(if full { index.full_build(&vault)? } else { index.incremental(&vault)? })
 }
 
+// ── mutate inner fns ─────────────────────────────────────────────────────────
+
+pub fn upsert_node_impl(
+    h: &VaultHandle,
+    draft: chronos_core::Draft,
+    dry_run: bool,
+    emit: Option<&tauri::AppHandle>,
+) -> Result<NodeDetail, ApiError> {
+    // 1. Resolve id
+    let id = match draft.existing_id() {
+        Some(id) => id.to_string(),
+        None => {
+            let existing: Vec<String> = {
+                let vault = h.vault.lock().unwrap();
+                vault.scan()?.into_iter().map(|e| e.id).collect()
+            };
+            let slug_base = chronos_core::slugify(draft.slug_source()).to_string();
+            chronos_core::dedupe(&slug_base, |s| existing.iter().any(|e| e == s))
+        }
+    };
+    let kind = draft.kind();
+    let node = draft.into_node(id.clone());
+
+    // 2. Validate single-file rules
+    let file_path = format!("{}/{}.md", kind.dir(), id);
+    let problems = chronos_core::validate::validate_node(&node, &file_path);
+    let blocking = problems.iter().any(|p| p.severity == chronos_core::Severity::Error);
+
+    if dry_run {
+        return Ok(NodeDetail {
+            id: id.clone(),
+            kind: kind.as_str().into(),
+            title: node.title().into(),
+            body: node.body().into(),
+            frontmatter: serde_json::Value::Null,
+            entities: vec![],
+            concepts: vec![],
+            outbound: vec![],
+            inbound: vec![],
+            problems,
+        });
+    }
+    if blocking {
+        return Err(ApiError::Validation { problems });
+    }
+
+    // 3. Write file then write-through index
+    {
+        let vault = h.vault.lock().unwrap();
+        vault.write_node(&node)?;
+    }
+    {
+        let vault = h.vault.lock().unwrap();
+        let mut index = h.index.lock().unwrap();
+        index.incremental(&vault)?;
+    }
+
+    // 4. Return fresh detail
+    let detail = {
+        let vault = h.vault.lock().unwrap();
+        let index = h.index.lock().unwrap();
+        assemble(&vault, &index, &id)?.ok_or_else(|| ApiError::NotFound { id: id.clone() })?
+    };
+
+    if let Some(app) = emit {
+        crate::events::emit_changed(app, vec![id], vec![]);
+        crate::events::emit_problems(app, h);
+    }
+    Ok(detail)
+}
+
+pub fn delete_node_impl(
+    h: &VaultHandle,
+    id: String,
+    emit: Option<&tauri::AppHandle>,
+) -> Result<DeleteReport, ApiError> {
+    // Find kind from index
+    let record = {
+        let index = h.index.lock().unwrap();
+        index.get_node(&id)?.ok_or_else(|| ApiError::NotFound { id: id.clone() })?
+    };
+    let kind = Kind::from_str(&record.summary.kind)
+        .ok_or_else(|| ApiError::NotFound { id: id.clone() })?;
+    let now_dangling: Vec<String> = record.inbound.iter().map(|l| l.other_id.clone()).collect();
+
+    {
+        let vault = h.vault.lock().unwrap();
+        vault.delete_node(kind, &id)?;
+    }
+    {
+        let vault = h.vault.lock().unwrap();
+        let mut index = h.index.lock().unwrap();
+        index.incremental(&vault)?;
+    }
+
+    if let Some(app) = emit {
+        crate::events::emit_changed(app, vec![], vec![id.clone()]);
+        crate::events::emit_problems(app, h);
+    }
+    Ok(DeleteReport { id, now_dangling })
+}
+
+pub fn attach_file_impl(
+    h: &VaultHandle,
+    node_id: String,
+    src_path: String,
+    emit: Option<&tauri::AppHandle>,
+) -> Result<NodeDetail, ApiError> {
+    {
+        let vault = h.vault.lock().unwrap();
+        vault.attach_asset(std::path::Path::new(&src_path))?;
+    }
+    {
+        let vault = h.vault.lock().unwrap();
+        let mut index = h.index.lock().unwrap();
+        index.incremental(&vault)?;
+    }
+    let detail = {
+        let vault = h.vault.lock().unwrap();
+        let index = h.index.lock().unwrap();
+        assemble(&vault, &index, &node_id)?
+            .ok_or_else(|| ApiError::NotFound { id: node_id.clone() })?
+    };
+    if let Some(app) = emit {
+        crate::events::emit_changed(app, vec![node_id], vec![]);
+    }
+    Ok(detail)
+}
+
 // ── tauri commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -70,6 +199,38 @@ pub fn list_problems(state: State<'_, VaultHandle>) -> Result<Vec<Problem>, ApiE
 #[specta::specta]
 pub fn reindex(state: State<'_, VaultHandle>, full: bool) -> Result<IndexReport, ApiError> {
     reindex_impl(&state, full)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn upsert_node(
+    state: State<'_, VaultHandle>,
+    app: tauri::AppHandle,
+    draft: chronos_core::Draft,
+    dry_run: bool,
+) -> Result<NodeDetail, ApiError> {
+    upsert_node_impl(&state, draft, dry_run, Some(&app))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn delete_node(
+    state: State<'_, VaultHandle>,
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<DeleteReport, ApiError> {
+    delete_node_impl(&state, id, Some(&app))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn attach_file(
+    state: State<'_, VaultHandle>,
+    app: tauri::AppHandle,
+    node_id: String,
+    src_path: String,
+) -> Result<NodeDetail, ApiError> {
+    attach_file_impl(&state, node_id, src_path, Some(&app))
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -133,5 +294,53 @@ mod tests {
         let report = reindex_impl(&h, false).unwrap();
         // incremental on already-indexed vault: 0 removed
         assert_eq!(report.removed, 0);
+    }
+
+    #[test]
+    fn upsert_creates_new_event() {
+        let (_d, h) = make_handle(&[]);
+        let draft = chronos_core::Draft::Event(chronos_core::DraftEvent {
+            id: None,
+            title: "New Event".into(),
+            date: chronos_core::EventDate::Point(chronos_core::Edtf::parse("1999").unwrap()),
+            tags: vec![],
+            entities: vec![],
+            concepts: vec![],
+            links: vec![],
+            body: "b".into(),
+            extra: Default::default(),
+        });
+        let detail = upsert_node_impl(&h, draft, false, None).unwrap();
+        assert_eq!(detail.id, "new-event");
+        assert!(detail.problems.is_empty());
+        assert_eq!(list_nodes_impl(&h, None, None, None, None).unwrap().total, 1);
+    }
+
+    #[test]
+    fn upsert_dry_run_does_not_write() {
+        let (_d, h) = make_handle(&[]);
+        let draft = chronos_core::Draft::Event(chronos_core::DraftEvent {
+            id: None,
+            title: "Phantom".into(),
+            date: chronos_core::EventDate::Point(chronos_core::Edtf::parse("1999").unwrap()),
+            tags: vec![],
+            entities: vec![],
+            concepts: vec![],
+            links: vec![],
+            body: String::new(),
+            extra: Default::default(),
+        });
+        upsert_node_impl(&h, draft, true, None).unwrap();
+        assert_eq!(list_nodes_impl(&h, None, None, None, None).unwrap().total, 0);
+    }
+
+    #[test]
+    fn delete_removes_node() {
+        let (_d, h) = make_handle(&[(
+            "events/x.md",
+            "---\nkind: event\ntitle: X\ndate: 2000\n---\n",
+        )]);
+        delete_node_impl(&h, "x".into(), None).unwrap();
+        assert_eq!(list_nodes_impl(&h, None, None, None, None).unwrap().total, 0);
     }
 }
