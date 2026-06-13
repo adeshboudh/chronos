@@ -10,7 +10,6 @@ export function makeFpsMeter(): FpsMeter {
   let fps = 0;
   return {
     tick() {
-      frames++;
       const now = performance.now();
       const elapsed = now - last;
       if (elapsed >= 1000) {
@@ -18,6 +17,7 @@ export function makeFpsMeter(): FpsMeter {
         frames = 0;
         last = now;
       }
+      frames++;
     },
     get value() {
       return fps;

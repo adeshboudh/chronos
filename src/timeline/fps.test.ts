@@ -13,7 +13,7 @@ describe("makeFpsMeter", () => {
     expect(m.value).toBe(0);
     now.mockReturnValue(1000); // cross 1s boundary on the next tick
     m.tick();
-    expect(m.value).toBeGreaterThan(0);
+    expect(m.value).toBeCloseTo(60, 0); // 60 frames in ~1000ms = 60 fps
     now.mockRestore();
   });
 });
