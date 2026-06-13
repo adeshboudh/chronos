@@ -2,6 +2,9 @@
 //! the caller serializes + writes them.
 
 use crate::rng::Rng;
+use chronos_core::model::{
+    Concept, Entity, EntityType, Event, EventDate, Node,
+};
 
 /// Format a year as a 4-digit-body EDTF year string.
 /// Negative years become "-NNNN" (4 digits after the sign), which is what
@@ -61,6 +64,158 @@ pub fn gen_date_raw_in(r: &mut Rng, lo: i64, hi: i64, bce: bool) -> String {
             format!("{}/{}", yf, fmt_year(end))
         }
         _ => format!("{yf}/.."), // open / ongoing range
+    }
+}
+
+pub struct GenConfig {
+    pub events: usize,
+    pub bce: bool,
+    pub seed: u64,
+}
+
+/// The full set of files to write, plus deliberately-broken raw files.
+pub struct GenPlan {
+    pub nodes: Vec<Node>,
+    /// (relative path under vault root, raw file contents) — added in Task 6.
+    pub problem_files: Vec<(String, String)>,
+}
+
+const ENTITY_POOL: usize = 40;
+const CONCEPT_POOL: usize = 20;
+
+fn entity_id(i: usize) -> String {
+    format!("entity-{i:03}")
+}
+fn concept_id(i: usize) -> String {
+    format!("concept-{i:03}")
+}
+fn event_id(i: usize) -> String {
+    format!("event-{i:04}")
+}
+
+fn parse_event_date(raw: &str) -> EventDate {
+    if let Some((a, b)) = raw.split_once('/') {
+        let start = chronos_core::Edtf::parse(a).expect("generated start parses");
+        let end = if b == ".." {
+            None
+        } else {
+            Some(chronos_core::Edtf::parse(b).expect("generated end parses"))
+        };
+        EventDate::Range { start, end }
+    } else {
+        EventDate::Point(chronos_core::Edtf::parse(raw).expect("generated point parses"))
+    }
+}
+
+pub fn generate(cfg: &GenConfig) -> GenPlan {
+    let mut r = Rng::new(cfg.seed);
+    let mut nodes: Vec<Node> = Vec::new();
+
+    // Entity pool.
+    let types = [
+        EntityType::Person,
+        EntityType::Org,
+        EntityType::Place,
+        EntityType::Product,
+        EntityType::Party,
+        EntityType::Institution,
+    ];
+    for i in 0..ENTITY_POOL {
+        let entity_type = types[r.pick(types.len())];
+        nodes.push(Node::Entity(Entity {
+            id: entity_id(i),
+            name: format!("Entity {i:03}"),
+            aliases: vec![],
+            entity_type,
+            tags: vec![],
+            links: vec![],
+            body: format!("Synthetic entity {i}.\n"),
+            extra: Default::default(),
+        }));
+    }
+
+    // Concept pool.
+    for i in 0..CONCEPT_POOL {
+        nodes.push(Node::Concept(Concept {
+            id: concept_id(i),
+            name: format!("Concept {i:03}"),
+            tags: vec![],
+            links: vec![],
+            body: format!("Synthetic concept {i}.\n"),
+            extra: Default::default(),
+        }));
+    }
+
+    // Events — accumulate separately so link webs (Task 5) can post-process.
+    let tag_pool = ["ancient", "modern", "war", "science", "politics", "art"];
+    let mut events: Vec<Event> = Vec::new();
+    for i in 0..cfg.events {
+        let raw = gen_date_raw_in(&mut r, YEAR_LO, YEAR_HI, cfg.bce);
+        let date = parse_event_date(&raw);
+        let mut tags = vec![tag_pool[r.pick(tag_pool.len())].to_string()];
+        if r.chance(20) {
+            tags.push(tag_pool[r.pick(tag_pool.len())].to_string());
+        }
+        let entities = if r.chance(60) {
+            vec![entity_id(r.pick(ENTITY_POOL))]
+        } else {
+            vec![]
+        };
+        let concepts = if r.chance(30) {
+            vec![concept_id(r.pick(CONCEPT_POOL))]
+        } else {
+            vec![]
+        };
+        events.push(Event {
+            id: event_id(i),
+            title: format!("Event {i:04}"),
+            date,
+            tags,
+            entities,
+            concepts,
+            links: vec![], // populated in Task 5
+            body: format!("Synthetic event {i} for the M1 spike.\n"),
+            extra: Default::default(),
+        });
+    }
+
+    // Push events into nodes (link webs added in Task 5).
+    for e in events {
+        nodes.push(Node::Event(e));
+    }
+
+    GenPlan { nodes, problem_files: Vec::new() }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use chronos_core::model::Node;
+
+    #[test]
+    fn generate_is_deterministic_and_sized() {
+        let a = generate(&GenConfig { events: 200, bce: true, seed: 5 });
+        let b = generate(&GenConfig { events: 200, bce: true, seed: 5 });
+        // Same seed → identical ids in identical order.
+        let ids_a: Vec<&str> = a.nodes.iter().map(|n| n.id()).collect();
+        let ids_b: Vec<&str> = b.nodes.iter().map(|n| n.id()).collect();
+        assert_eq!(ids_a, ids_b);
+
+        let events = a.nodes.iter().filter(|n| matches!(n, Node::Event(_))).count();
+        assert_eq!(events, 200);
+        // Entities + concepts pools exist so events have something to reference.
+        assert!(a.nodes.iter().any(|n| matches!(n, Node::Entity(_))));
+        assert!(a.nodes.iter().any(|n| matches!(n, Node::Concept(_))));
+    }
+
+    #[test]
+    fn ids_are_unique() {
+        let plan = generate(&GenConfig { events: 500, bce: true, seed: 3 });
+        let mut ids: Vec<&str> = plan.nodes.iter().map(|n| n.id()).collect();
+        ids.sort();
+        let before = ids.len();
+        ids.dedup();
+        assert_eq!(before, ids.len(), "duplicate node id generated");
     }
 }
 
