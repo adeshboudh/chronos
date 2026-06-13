@@ -232,7 +232,28 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
         nodes.push(Node::Event(e));
     }
 
-    GenPlan { nodes, problem_files: Vec::new() }
+    let problem_files = vec![
+        // Malformed frontmatter: unclosed delimiters.
+        (
+            "events/broken-frontmatter.md".to_string(),
+            "---\nkind: event\ntitle: Broken\ndate: 1999\n# missing closing fence\nBody.\n"
+                .to_string(),
+        ),
+        // Dangling link: target id does not exist anywhere in the vault.
+        (
+            "events/dangling-link.md".to_string(),
+            "---\nkind: event\ntitle: Dangling\ndate: 1990\nlinks:\n  - to: does-not-exist\n    relation: causes\n---\nReferences a missing node.\n"
+                .to_string(),
+        ),
+        // Date invariant violation: both date and start_date.
+        (
+            "events/both-dates.md".to_string(),
+            "---\nkind: event\ntitle: BothDates\ndate: 1980\nstart_date: 1979\n---\nViolates the point-XOR-range invariant.\n"
+                .to_string(),
+        ),
+    ];
+
+    GenPlan { nodes, problem_files }
 }
 
 #[cfg(test)]
@@ -281,6 +302,16 @@ mod plan_tests {
             }
         }
         assert!(total_links > 0, "no links generated");
+    }
+
+    #[test]
+    fn problem_files_present_and_pathed() {
+        let plan = generate(&GenConfig { events: 100, bce: true, seed: 2 });
+        assert!(!plan.problem_files.is_empty(), "no problem files generated");
+        for (path, _contents) in &plan.problem_files {
+            assert!(path.ends_with(".md"), "problem path not markdown: {path}");
+            assert!(path.contains('/'), "problem path missing dir: {path}");
+        }
     }
 
     #[test]
