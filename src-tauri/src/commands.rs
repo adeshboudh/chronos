@@ -1,6 +1,6 @@
 use chronos_core::model::Kind;
 use chronos_core::Problem;
-use chronos_index::{Filters, IndexReport, NodeSummary, Page};
+use chronos_index::{Filters, IndexReport, NodeSummary, Page, TimelineSlice, TimelineWindow};
 use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
@@ -38,6 +38,24 @@ pub fn reindex_impl(h: &VaultHandle, full: bool) -> Result<IndexReport, ApiError
     let vault = h.vault.lock().unwrap();
     let mut index = h.index.lock().unwrap();
     Ok(if full { index.full_build(&vault)? } else { index.incremental(&vault)? })
+}
+
+/// Default safety cap on marks returned for one window (SD-8.3 — raw mode
+/// returns the full window; this only guards pathological zoom-outs).
+const TIMELINE_CAP: i64 = 20_000;
+
+pub fn query_timeline_impl(
+    h: &VaultHandle,
+    window: TimelineWindow,
+    filters: Option<Filters>,
+    mode: Option<String>,
+) -> Result<TimelineSlice, ApiError> {
+    // v1 implements raw only; any other mode falls back to raw without error so
+    // the API contract is forward-compatible with a future Rust clustering path.
+    let _ = mode;
+    let filters = filters.unwrap_or_default();
+    let index = h.index.lock().unwrap();
+    Ok(index.query_timeline(window, &filters, TIMELINE_CAP)?)
 }
 
 // ── mutate inner fns ─────────────────────────────────────────────────────────
@@ -231,6 +249,17 @@ pub fn attach_file(
     src_path: String,
 ) -> Result<NodeDetail, ApiError> {
     attach_file_impl(&state, node_id, src_path, Some(&app))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn query_timeline(
+    state: State<'_, VaultHandle>,
+    window: TimelineWindow,
+    filters: Option<Filters>,
+    mode: Option<String>,
+) -> Result<TimelineSlice, ApiError> {
+    query_timeline_impl(&state, window, filters, mode)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -449,5 +478,33 @@ mod tests {
 
         let page = list_nodes_impl(&h, Some("document".into()), None, None, None).unwrap();
         assert_eq!(page.total, 1);
+    }
+
+    #[test]
+    fn query_timeline_returns_overlapping_events() {
+        use chronos_index::TimelineWindow;
+        let (_dir, h) = make_handle(&[]);
+        // Seed a dated event through the normal write path.
+        let draft = chronos_core::Draft::Event(chronos_core::DraftEvent {
+            id: None,
+            title: "Spike Event".into(),
+            date: chronos_core::model::EventDate::Point(
+                chronos_core::Edtf::parse("1990").unwrap(),
+            ),
+            tags: vec![],
+            entities: vec![],
+            concepts: vec![],
+            links: vec![],
+            body: String::new(),
+            extra: Default::default(),
+        });
+        upsert_node_impl(&h, draft, false, None).unwrap();
+
+        let win = TimelineWindow {
+            start: chronos_core::days_from_epoch(1900, 1, 1),
+            end: chronos_core::days_from_epoch(2000, 1, 1),
+        };
+        let slice = query_timeline_impl(&h, win, None, None).unwrap();
+        assert!(slice.marks.iter().any(|m| m.title == "Spike Event"));
     }
 }
