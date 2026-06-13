@@ -548,6 +548,7 @@ Honest divergences, each traceable:
 4. **Watcher ships M3** (per §11's own M3 list) even though §8.5/§11 "included" list reads as if always-on; write-through indexing covers all app-originated edits from M0, so only externally-edited-while-open vaults wait for M3.
 5. **Local graph hard cap (200 nodes)** — not in the vision; protects the §13 no-hairball stance and IPC payloads.
 6. **Document asset deletion is deferred** — deleting a Document leaves its file in `assets/` (safe default; orphan sweep post-v1).
+7. **Colliding slugs index as problems only** — when two files share a stem, none of the colliding files get index rows (every `to:` reference to that id would be ambiguous); each file is flagged `E_SLUG_DUP`. "Indexed as far as possible" (§8.5) for these files is the problems table itself.
 
 ---
 

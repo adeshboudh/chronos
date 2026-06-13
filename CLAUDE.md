@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository State
 
-Chronos has a Cargo workspace with `crates/chronos-core` (domain crate — M0 complete). No Tauri shell or frontend yet.
+Chronos has a Cargo workspace with `crates/chronos-core` (domain crate) and `crates/chronos-index` (SQLite index crate) — M0 backend complete. No Tauri shell or frontend yet.
 
 Two canonical documents, in order of authority:
 
@@ -63,12 +63,12 @@ Excluded from v1: AI features, cloud sync, collaboration, imports, mobile, citat
 ## Commands
 
 ```bash
-# Run tests (domain crate only — no Tauri build required)
-cargo test -p chronos-core
+# Run tests (no Tauri build required)
+cargo test -p chronos-core -p chronos-index
 
 # Lint
-cargo clippy -p chronos-core --all-targets -- -D warnings
+cargo clippy -p chronos-core -p chronos-index --all-targets -- -D warnings
 
 # Format
-cargo fmt -p chronos-core
+cargo fmt -p chronos-core -p chronos-index
 ```

@@ -31,7 +31,13 @@ pub(crate) fn insert_problem(conn: &Connection, p: &Problem) -> Result<(), rusql
     conn.execute(
         "INSERT INTO problems(node_id, file_path, code, severity, message)
          VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![p.node_id, p.file_path, p.code.as_str(), p.severity.as_str(), p.message],
+        params![
+            p.node_id,
+            p.file_path,
+            p.code.as_str(),
+            p.severity.as_str(),
+            p.message
+        ],
     )?;
     Ok(())
 }
@@ -138,16 +144,30 @@ pub(crate) fn write_file_rows(
     conn.execute(
         "INSERT INTO node_fts(id, title, body, tags, aliases)
          VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![node.id(), node.title(), node.body(), node.tags().join(" "), aliases],
+        params![
+            node.id(),
+            node.title(),
+            node.body(),
+            node.tags().join(" "),
+            aliases
+        ],
     )?;
     Ok(true)
 }
 
 /// (date_raw, sort_key, sort_key_end, ongoing, precision, circa) per SD-6.2
 /// and plan decision 4.
+#[allow(clippy::type_complexity)]
 fn date_columns(
     node: &Node,
-) -> (Option<String>, Option<i64>, Option<i64>, bool, Option<&'static str>, bool) {
+) -> (
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    bool,
+    Option<&'static str>,
+    bool,
+) {
     let Node::Event(e) = node else {
         return (None, None, None, false, None, false);
     };
@@ -219,7 +239,10 @@ fn slug_dup_problem(entry: &ScanEntry) -> Problem {
         ProblemCode::SlugDup,
         entry.rel_path.as_str(),
         Some(&entry.id),
-        format!("id '{}' is used by more than one file (IDs are vault-global, §8.5)", entry.id),
+        format!(
+            "id '{}' is used by more than one file (IDs are vault-global, §8.5)",
+            entry.id
+        ),
     )
 }
 
@@ -227,10 +250,7 @@ impl crate::schema::Index {
     /// Walk the vault, wipe data rows, reindex everything in one transaction
     /// (SD-6.1). Budget: < 5 s at 10k nodes (§12) — criterion bench lands M1
     /// with the synthetic vault.
-    pub fn full_build(
-        &mut self,
-        vault: &Vault,
-    ) -> Result<IndexReport, crate::schema::IndexError> {
+    pub fn full_build(&mut self, vault: &Vault) -> Result<IndexReport, crate::schema::IndexError> {
         let entries = vault.scan()?;
         let vault_schema = vault.config()?.schema_version;
         let dups = duplicate_ids(&entries);
@@ -272,13 +292,20 @@ impl crate::schema::Index {
         let problem_count: usize =
             tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
         tx.commit()?;
-        Ok(IndexReport { indexed, removed: 0, problem_count })
+        Ok(IndexReport {
+            indexed,
+            removed: 0,
+            problem_count,
+        })
     }
 
     /// Diff (file_path, mtime) vault vs nodes table; reparse changed/new,
     /// delete vanished, revalidate cross-file problems (SD-6.1). Also the
     /// write-through path after app saves (plan decision 3).
-    pub fn incremental(&mut self, vault: &chronos_core::vault::Vault) -> Result<IndexReport, crate::schema::IndexError> {
+    pub fn incremental(
+        &mut self,
+        vault: &chronos_core::vault::Vault,
+    ) -> Result<IndexReport, crate::schema::IndexError> {
         let entries = vault.scan()?;
         let dups = duplicate_ids(&entries);
         let tx = self.conn.transaction()?;
@@ -287,12 +314,14 @@ impl crate::schema::Index {
         let mut by_path: HashMap<String, (String, i64)> = {
             let mut stmt = tx.prepare("SELECT file_path, id, mtime FROM nodes")?;
             let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    (r.get::<_, String>(1)?, r.get::<_, i64>(2)?),
+                ))
             })?;
             rows.collect::<Result<_, _>>()?
         };
-        let scan_paths: HashSet<&str> =
-            entries.iter().map(|e| e.rel_path.as_str()).collect();
+        let scan_paths: HashSet<&str> = entries.iter().map(|e| e.rel_path.as_str()).collect();
 
         // removals first: collect paths to remove to avoid borrow conflict
         let to_remove: Vec<_> = by_path
@@ -355,7 +384,11 @@ impl crate::schema::Index {
         let problem_count: usize =
             tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
         tx.commit()?;
-        Ok(IndexReport { indexed, removed, problem_count })
+        Ok(IndexReport {
+            indexed,
+            removed,
+            problem_count,
+        })
     }
 }
 
@@ -378,18 +411,18 @@ pub(crate) fn revalidate_cross(conn: &Connection, vault: &Vault) -> Result<(), r
         // id -> (kind, file_path)
         let mut stmt = conn.prepare("SELECT id, kind, file_path FROM nodes")?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, String>(1)?, r.get::<_, String>(2)?),
+            ))
         })?;
         rows.collect::<Result<_, _>>()?
     };
 
     // -- links: dangling targets/sources + relation table, from- and to-side
     let link_rows: Vec<(String, String, String, String)> = {
-        let mut stmt =
-            conn.prepare("SELECT from_id, to_id, relation, sources FROM links")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
+        let mut stmt = conn.prepare("SELECT from_id, to_id, relation, sources FROM links")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         rows.collect::<Result<_, _>>()?
     };
     let pair_set: HashSet<(String, String, String)> = link_rows
@@ -398,7 +431,9 @@ pub(crate) fn revalidate_cross(conn: &Connection, vault: &Vault) -> Result<(), r
         .collect();
 
     for (from, to, rel_str, sources) in &link_rows {
-        let Some((from_kind, path)) = kinds.get(from) else { continue };
+        let Some((from_kind, path)) = kinds.get(from) else {
+            continue;
+        };
         let path = path.as_str();
 
         if !ids.contains(to) {
@@ -421,8 +456,7 @@ pub(crate) fn revalidate_cross(conn: &Connection, vault: &Vault) -> Result<(), r
             }
         }
 
-        let (Some(rel), Some(fk)) = (Relation::from_str(rel_str), Kind::from_str(from_kind))
-        else {
+        let (Some(rel), Some(fk)) = (Relation::from_str(rel_str), Kind::from_str(from_kind)) else {
             continue;
         };
         if !rel.allowed_from(fk) {
@@ -430,7 +464,11 @@ pub(crate) fn revalidate_cross(conn: &Connection, vault: &Vault) -> Result<(), r
                 ProblemCode::RelationKind,
                 path,
                 Some(from),
-                format!("{} cannot originate from a {} (§5.6)", rel.as_str(), fk.as_str()),
+                format!(
+                    "{} cannot originate from a {} (§5.6)",
+                    rel.as_str(),
+                    fk.as_str()
+                ),
             ));
         } else if let Some(tk) = kinds.get(to).and_then(|(k, _)| Kind::from_str(k))
             && !rel.allowed(fk, tk)
@@ -456,7 +494,10 @@ pub(crate) fn revalidate_cross(conn: &Connection, vault: &Vault) -> Result<(), r
                 ProblemCode::DupDirection,
                 path,
                 Some(from),
-                format!("'{}' stored in both directions between '{from}' and '{to}'", rel_str),
+                format!(
+                    "'{}' stored in both directions between '{from}' and '{to}'",
+                    rel_str
+                ),
             ));
         }
     }
@@ -529,7 +570,12 @@ mod tests {
         let index = Index::open_in_memory().unwrap();
         write_file_rows(
             &index.conn,
-            &FileRecord { id, rel_path, mtime: 100, content },
+            &FileRecord {
+                id,
+                rel_path,
+                mtime: 100,
+                content,
+            },
         )
         .unwrap();
         index
@@ -540,7 +586,15 @@ mod tests {
         let y = "---\nkind: event\ntitle: Cuban Missile Crisis\ndate: 1962\ntags: [cold-war]\n---\nbody\n";
         let index = index_one(y, "cuban-missile-crisis", "events/cuban-missile-crisis.md");
         let (kind, title, raw, sk, ske, ongoing, prec, circa, tags): (
-            String, String, String, i64, i64, i64, String, i64, String,
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            i64,
+            String,
+            i64,
+            String,
         ) = index
             .conn
             .query_row(
@@ -549,8 +603,15 @@ mod tests {
                 [],
                 |r| {
                     Ok((
-                        r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
-                        r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?,
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
                     ))
                 },
             )
@@ -585,9 +646,11 @@ mod tests {
         let index = index_one(y, "old", "events/old.md");
         let (prec, circa): (String, i64) = index
             .conn
-            .query_row("SELECT precision, circa FROM nodes WHERE id='old'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT precision, circa FROM nodes WHERE id='old'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!(prec, "decade");
         assert_eq!(circa, 1);
@@ -637,12 +700,19 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .unwrap();
-        assert_eq!((to.as_str(), rel.as_str(), conf.as_str()), ("other", "causes", "likely"));
+        assert_eq!(
+            (to.as_str(), rel.as_str(), conf.as_str()),
+            ("other", "causes", "likely")
+        );
         assert_eq!(sources, "[\"paper\"]");
 
         let refs: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM node_refs WHERE node_id='t'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM node_refs WHERE node_id='t'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(refs, 2);
 
@@ -689,7 +759,8 @@ mod tests {
     fn relation_kind_parse_problems_are_filtered() {
         // from-side violation: entity cannot 'causes' — flagged by the cross
         // pass (Task 5), NOT stored as a parse problem (plan decision 1)
-        let y = "---\nkind: entity\nname: O\ntype: org\nlinks:\n  - to: x\n    relation: causes\n---\n";
+        let y =
+            "---\nkind: entity\nname: O\ntype: org\nlinks:\n  - to: x\n    relation: causes\n---\n";
         let index = index_one(y, "o", "entities/o.md");
         let n: i64 = index
             .conn
@@ -710,7 +781,12 @@ mod tests {
         for content in [v1, v2] {
             write_file_rows(
                 &index.conn,
-                &FileRecord { id: "e", rel_path: "events/e.md", mtime: 1, content },
+                &FileRecord {
+                    id: "e",
+                    rel_path: "events/e.md",
+                    mtime: 1,
+                    content,
+                },
             )
             .unwrap();
         }
@@ -736,12 +812,10 @@ mod tests {
             .conn
             .prepare("SELECT code FROM problems ORDER BY code")
             .unwrap();
-        let v = stmt
-            .query_map([], |r| r.get::<_, String>(0))
+        stmt.query_map([], |r| r.get::<_, String>(0))
             .unwrap()
             .map(Result::unwrap)
-            .collect();
-        v
+            .collect()
     }
 
     #[test]
@@ -787,7 +861,10 @@ mod tests {
                 "events/e1.md",
                 "---\nkind: event\ntitle: E1\ndate: 1962\nlinks:\n  - to: e2\n    relation: involves\n---\n",
             ),
-            ("events/e2.md", "---\nkind: event\ntitle: E2\ndate: 1963\n---\n"),
+            (
+                "events/e2.md",
+                "---\nkind: event\ntitle: E2\ndate: 1963\n---\n",
+            ),
         ];
         let (_dir, vault) = crate::testutil::vault_with(files);
         let index = Index::open_in_memory().unwrap();
@@ -796,7 +873,12 @@ mod tests {
             let content = std::fs::read_to_string(vault.root().join(rel)).unwrap();
             write_file_rows(
                 &index.conn,
-                &FileRecord { id, rel_path: rel, mtime: 1, content: &content },
+                &FileRecord {
+                    id,
+                    rel_path: rel,
+                    mtime: 1,
+                    content: &content,
+                },
             )
             .unwrap();
         }
@@ -839,7 +921,12 @@ mod tests {
             let content = std::fs::read_to_string(vault.root().join(rel)).unwrap();
             write_file_rows(
                 &index.conn,
-                &FileRecord { id, rel_path: rel, mtime: 1, content: &content },
+                &FileRecord {
+                    id,
+                    rel_path: rel,
+                    mtime: 1,
+                    content: &content,
+                },
             )
             .unwrap();
         }
@@ -865,7 +952,12 @@ mod tests {
         let content = std::fs::read_to_string(vault.root().join("documents/d.md")).unwrap();
         write_file_rows(
             &index.conn,
-            &FileRecord { id: "d", rel_path: "documents/d.md", mtime: 1, content: &content },
+            &FileRecord {
+                id: "d",
+                rel_path: "documents/d.md",
+                mtime: 1,
+                content: &content,
+            },
         )
         .unwrap();
         revalidate_cross(&index.conn, &vault).unwrap();
@@ -887,7 +979,10 @@ mod tests {
                 "events/launch.md",
                 "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nentities: [openai]\n---\n",
             ),
-            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
+            (
+                "entities/openai.md",
+                "---\nkind: entity\nname: OpenAI\ntype: org\n---\n",
+            ),
             ("events/broken.md", "not a node"),
         ]
     }
@@ -897,7 +992,10 @@ mod tests {
         let (_dir, vault) = crate::testutil::vault_with(&sample_files());
         let mut index = Index::open_in_memory().unwrap();
         let report = index.full_build(&vault).unwrap();
-        assert_eq!(report.indexed, 3, "broken file parses to problems, not a node");
+        assert_eq!(
+            report.indexed, 3,
+            "broken file parses to problems, not a node"
+        );
         assert_eq!(report.removed, 0);
         assert_eq!(report.problem_count, 1, "{:?}", codes(&index));
 
@@ -940,11 +1038,17 @@ mod tests {
     #[test]
     fn full_build_flags_slug_collisions_and_indexes_neither() {
         let mut files = sample_files();
-        files.push(("claims/launch.md", "---\nkind: claim\nstatement: S\nstatus: open\n---\n"));
+        files.push((
+            "claims/launch.md",
+            "---\nkind: claim\nstatement: S\nstatus: open\n---\n",
+        ));
         let (_dir, vault) = crate::testutil::vault_with(&files);
         let mut index = Index::open_in_memory().unwrap();
         let report = index.full_build(&vault).unwrap();
-        assert_eq!(report.indexed, 2, "both 'launch' files skipped (plan decision 2)");
+        assert_eq!(
+            report.indexed, 2,
+            "both 'launch' files skipped (plan decision 2)"
+        );
         let dup: i64 = index
             .conn
             .query_row(
@@ -957,7 +1061,9 @@ mod tests {
         // launch's entity ref vanished with it; openai must NOT be flagged
         let n: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM nodes WHERE id='launch'", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM nodes WHERE id='launch'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(n, 0);
     }
@@ -1002,7 +1108,9 @@ mod tests {
 
         let title: String = index
             .conn
-            .query_row("SELECT title FROM nodes WHERE id='pyramid'", [], |r| r.get(0))
+            .query_row("SELECT title FROM nodes WHERE id='pyramid'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(title, "Great Pyramid");
         // launch's entities: [openai] now dangles — cross pass reran
@@ -1030,7 +1138,9 @@ mod tests {
         // its FTS fallback row is gone too
         let fts: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM node_fts WHERE id='broken'", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM node_fts WHERE id='broken'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(fts, 0);
     }
@@ -1061,7 +1171,9 @@ mod tests {
         assert_eq!(path, "concepts/pyramid.md");
         let n: i64 = index
             .conn
-            .query_row("SELECT COUNT(*) FROM nodes WHERE id='pyramid'", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM nodes WHERE id='pyramid'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(n, 1, "exactly one row after the move");
     }
