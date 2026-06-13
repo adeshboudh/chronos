@@ -1,78 +1,198 @@
 import { useNode, useDelete } from "../api/hooks";
-import { useUi, type EditingKind } from "../stores/ui";
-import { EventForm } from "../forms/EventForm";
-import { DocumentForm } from "../forms/DocumentForm";
+import { useUi } from "../stores/ui";
+import { NodeGlyph } from "../components/NodeGlyph";
+import type { EditingKind } from "../stores/ui";
+import type { ResolvedLink } from "../bindings";
+
+const KIND_LABELS: Record<string, string> = {
+  event: "Event", document: "Document", entity: "Entity", concept: "Concept", claim: "Claim",
+};
+const CONF_COLORS: Record<string, string> = {
+  established: "var(--c-supports)",
+  likely: "var(--c-involves)",
+  disputed: "var(--c-causes)",
+  speculative: "var(--ink-3)",
+};
+const STATUS_LABELS: Record<string, string> = {
+  open: "Open", supported: "Supported", contested: "Contested", refuted: "Refuted",
+};
+
+function groupLinks(links: ResolvedLink[]): { label: string; color: string; items: ResolvedLink[] }[] {
+  const groups: Record<string, { label: string; color: string; items: ResolvedLink[] }> = {};
+  for (const l of links) {
+    const key = l.relation;
+    if (!groups[key]) groups[key] = { label: l.relation, color: "var(--c-involves)", items: [] };
+    groups[key].items.push(l);
+  }
+  return Object.values(groups);
+}
 
 export function Detail() {
   const selectedId = useUi((s) => s.selectedId);
-  const editing = useUi((s) => s.editing);
+  const select = useUi((s) => s.select);
   const openEdit = useUi((s) => s.openEdit);
-  const openCreate = useUi((s) => s.openCreate);
-  const closeEditing = useUi((s) => s.closeEditing);
-  const editingId = editing?.editingId ?? null;
-  const { data: node } = useNode(editingId ?? selectedId);
+  const { data: node } = useNode(selectedId);
   const del = useDelete();
 
-  if (editing && (editing.kind === "event" || editing.kind === "document")) {
-    const Form = editing.kind === "event" ? EventForm : DocumentForm;
-    return (
-      <Form
-        editingDetail={editingId && node ? node : null}
-        onDone={closeEditing}
-      />
-    );
-  }
+  if (!selectedId || !node) return null;
 
-  if (!node) {
-    return (
-      <div className="detail empty">
-        <p>Select a node, or create:</p>
-        <button onClick={() => openCreate("event")}>New Event</button>
-        <button onClick={() => openCreate("document")}>New Document</button>
-      </div>
-    );
-  }
+  const fm = (node.frontmatter ?? {}) as Record<string, unknown>;
+  const confidence = fm.confidence as string | undefined;
+  const claimStatus = fm.status as string | undefined;
+
+  const outGroups = groupLinks(node.outbound);
+  const inGroups = groupLinks(node.inbound);
+
+  const linkRowStyle: React.CSSProperties = {
+    display: "flex", alignItems: "center", gap: 8, padding: "8px 10px",
+    borderRadius: 8, cursor: "pointer", border: "1px solid var(--line)",
+    background: "var(--surface-2)", marginBottom: 5,
+  };
 
   return (
-    <div className="detail">
-      <header>
-        <span className={`kind-dot ${node.kind}`} />
-        <h2>{node.title}</h2>
-      </header>
-      {node.problems.length > 0 && (
-        <ul className="problems">
-          {node.problems.map((p, i) => (
-            <li key={i} className={p.severity}>
-              {p.code}: {p.message}
-            </li>
-          ))}
-        </ul>
-      )}
-      <pre className="body">{node.body}</pre>
-      {(node.outbound.length > 0 || node.inbound.length > 0) && (
-        <section className="links">
-          <h3>Links</h3>
-          {node.outbound.map((l, i) => (
-            <div key={i}>
-              {l.relation} → {l.other_title ?? l.other_id}
-              {!l.other_title && " (dangling)"}
-            </div>
-          ))}
-          {node.inbound.map((l, i) => (
-            <div key={i}>
-              {l.other_title ?? l.other_id} → {l.relation} (this)
-            </div>
-          ))}
-        </section>
-      )}
-      <footer>
+    <aside style={{
+      width: 384, flexShrink: 0, borderLeft: "1px solid var(--line)",
+      background: "var(--surface)", display: "flex", flexDirection: "column", minHeight: 0, zIndex: 10,
+    }}>
+      {/* Header */}
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
+        <NodeGlyph kind={node.kind} size={12} />
+        <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: `var(--c-${node.kind})`, fontWeight: 600 }}>
+          {KIND_LABELS[node.kind] ?? node.kind}
+        </span>
+        <div style={{ flex: 1 }} />
         <button
           onClick={() => openEdit(node.kind as EditingKind, node.id)}
+          style={{ height: 28, padding: "0 12px", border: "1px solid var(--line)", borderRadius: 7, background: "var(--surface)", color: "var(--ink)", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}
         >
           Edit
         </button>
-        <button onClick={() => del.mutate(node.id)}>Delete</button>
-      </footer>
-    </div>
+        <button
+          onClick={() => select(null)}
+          style={{ width: 28, height: 28, border: "1px solid var(--line)", borderRadius: 7, background: "var(--surface)", color: "var(--ink-2)", fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* Scrollable body */}
+      <div style={{ flex: 1, overflow: "auto", padding: "18px 16px" }}>
+        <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.01em", lineHeight: 1.25, color: "var(--ink)", marginBottom: 8 }}>
+          {node.title}
+        </div>
+
+        {fm.date != null && (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: "var(--ink-2)", background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 7, padding: "4px 9px", marginBottom: 14 }}>
+            {String(JSON.stringify(fm.date))}
+          </div>
+        )}
+
+        {confidence && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+            <span style={{ fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Confidence</span>
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, fontWeight: 600, color: "#fff", background: CONF_COLORS[confidence] ?? "var(--ink-3)", borderRadius: 6, padding: "3px 9px" }}>
+              {confidence.charAt(0).toUpperCase() + confidence.slice(1)}
+            </span>
+          </div>
+        )}
+
+        {claimStatus && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+            <span style={{ fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Status</span>
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, fontWeight: 600, color: "var(--ink-2)", background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 6, padding: "3px 9px" }}>
+              {STATUS_LABELS[claimStatus] ?? claimStatus}
+            </span>
+          </div>
+        )}
+
+        {node.problems.length > 0 && (
+          <div style={{ display: "flex", gap: 9, alignItems: "flex-start", background: "var(--c-claim-bg)", border: "1px solid var(--c-claim)", borderRadius: 9, padding: "10px 12px", marginBottom: 16 }}>
+            <span style={{ flexShrink: 0, marginTop: 2, color: "var(--c-claim)" }}>▲</span>
+            <div style={{ fontSize: 12, lineHeight: 1.45, color: "var(--ink)" }}>
+              {node.problems.map((p, i) => (
+                <div key={i}>{p.code}: {p.message}</div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {node.body && (
+          <div style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 18, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>
+            {node.body}
+          </div>
+        )}
+
+        {outGroups.length > 0 && (
+          <>
+            <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", fontWeight: 600, marginBottom: 10 }}>Typed links</div>
+            {outGroups.map((g) => (
+              <div key={g.label} style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: g.color, marginBottom: 5, fontFamily: "'JetBrains Mono', monospace" }}>{g.label} →</div>
+                {g.items.map((l, i) => (
+                  <div
+                    key={i}
+                    onClick={() => l.other_id && select(l.other_id)}
+                    style={{ ...linkRowStyle, opacity: l.other_title ? 1 : 0.5 }}
+                  >
+                    <NodeGlyph kind={l.other_kind ?? "event"} size={9} />
+                    <span style={{ flex: 1, fontSize: 13, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {l.other_title ?? `⚠ ${l.other_id} (missing)`}
+                    </span>
+                    <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--ink-3)", textTransform: "uppercase" }}>
+                      {l.other_kind}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </>
+        )}
+
+        {inGroups.length > 0 && (
+          <>
+            <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", fontWeight: 600, marginBottom: 10, marginTop: 6 }}>Referenced by</div>
+            {inGroups.map((g) => (
+              <div key={`in-${g.label}`} style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: g.color, marginBottom: 5, fontFamily: "'JetBrains Mono', monospace" }}>← {g.label}</div>
+                {g.items.map((l, i) => (
+                  <div key={i} onClick={() => l.other_id && select(l.other_id)} style={linkRowStyle}>
+                    <NodeGlyph kind={l.other_kind ?? "event"} size={9} />
+                    <span style={{ flex: 1, fontSize: 13, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {l.other_title ?? `⚠ ${l.other_id}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </>
+        )}
+
+        {node.entities.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 }}>
+            {node.entities.map((t) => (
+              <span key={t} style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "var(--ink-2)", background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 6, padding: "3px 8px" }}>
+                #{t}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div style={{ flexShrink: 0, display: "flex", gap: 8, padding: "12px 16px", borderTop: "1px solid var(--line)" }}>
+        <button
+          onClick={() => openEdit(node.kind as EditingKind, node.id)}
+          style={{ flex: 1, height: 36, border: "1px solid var(--line)", borderRadius: 9, background: "var(--surface)", color: "var(--ink)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+        >
+          Edit node
+        </button>
+        <button
+          onClick={() => { del.mutate(node.id); select(null); }}
+          style={{ height: 36, padding: "0 14px", border: "1px solid var(--line)", borderRadius: 9, background: "transparent", color: "var(--c-claim)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+        >
+          Delete
+        </button>
+      </div>
+    </aside>
   );
 }
