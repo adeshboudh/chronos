@@ -2,6 +2,7 @@
 //! query_timeline lands M1, local_graph M2, search M3.
 
 use chronos_core::model::Kind;
+use chronos_core::problem::{Problem, ProblemCode};
 use serde::{Deserialize, Serialize};
 
 use crate::schema::{Index, IndexError};
@@ -60,6 +61,69 @@ pub(crate) fn row_to_summary(r: &rusqlite::Row) -> Result<NodeSummary, rusqlite:
         meta: serde_json::from_str(&meta_json).unwrap_or(serde_json::Value::Null),
         file_path: r.get(11)?,
     })
+}
+
+/// One edge as the Detail panel renders it: the other endpoint resolved to a
+/// title when it exists (SD-7.2 get_node).
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedLink {
+    pub other_id: String,
+    /// None = dangling target.
+    pub other_title: Option<String>,
+    pub other_kind: Option<String>,
+    pub relation: String,
+    pub role: Option<String>,
+    pub confidence: Option<String>,
+    pub note: Option<String>,
+    pub sources: Vec<String>,
+}
+
+/// Indexed node detail. The markdown body is NOT here — bodies live in files
+/// and FTS only (SD-6.2); plan 3's get_node command reads the file for it.
+#[derive(Debug, Serialize)]
+pub struct NodeRecord {
+    pub summary: NodeSummary,
+    pub entities: Vec<String>,
+    pub concepts: Vec<String>,
+    pub outbound: Vec<ResolvedLink>,
+    pub inbound: Vec<ResolvedLink>,
+    pub problems: Vec<Problem>,
+}
+
+fn row_to_link(r: &rusqlite::Row) -> Result<ResolvedLink, rusqlite::Error> {
+    let sources_json: String = r.get(7)?;
+    Ok(ResolvedLink {
+        other_id: r.get(0)?,
+        other_title: r.get(1)?,
+        other_kind: r.get(2)?,
+        relation: r.get(3)?,
+        role: r.get(4)?,
+        confidence: r.get(5)?,
+        note: r.get(6)?,
+        sources: serde_json::from_str(&sources_json).unwrap_or_default(),
+    })
+}
+
+pub(crate) fn rows_to_problems(
+    stmt: &mut rusqlite::Statement,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Problem>, rusqlite::Error> {
+    let rows = stmt.query_map(params, |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (code, file_path, node_id, message) = row?;
+        // unknown codes (future schema) are skipped, never a panic
+        let Some(code) = ProblemCode::from_wire(&code) else { continue };
+        out.push(Problem::new(code, file_path, node_id.as_deref(), message));
+    }
+    Ok(out)
 }
 
 /// WHERE clause + positional string params for kind + Filters (SD-6.3:
@@ -126,6 +190,63 @@ impl Index {
         let rows = stmt.query_map(rusqlite::params_from_iter(&params), row_to_summary)?;
         let items = rows.collect::<Result<Vec<_>, _>>()?;
         Ok(Page { items, total })
+    }
+
+    pub fn get_node(&self, id: &str) -> Result<Option<NodeRecord>, IndexError> {
+        use rusqlite::OptionalExtension;
+        let summary = self
+            .conn
+            .query_row(
+                &format!("SELECT {SUMMARY_COLS} FROM nodes WHERE id = ?1"),
+                [id],
+                row_to_summary,
+            )
+            .optional()?;
+        let Some(summary) = summary else { return Ok(None) };
+
+        let refs = |field: &str| -> Result<Vec<String>, rusqlite::Error> {
+            let mut stmt = self.conn.prepare(
+                "SELECT ref_id FROM node_refs WHERE node_id = ?1 AND ref_field = ?2
+                 ORDER BY ref_id",
+            )?;
+            let rows = stmt.query_map([id, field], |r| r.get(0))?;
+            rows.collect()
+        };
+
+        let mut out_stmt = self.conn.prepare(
+            "SELECT l.to_id, t.title, t.kind, l.relation, l.role, l.confidence,
+                    l.note, l.sources
+             FROM links l LEFT JOIN nodes t ON t.id = l.to_id
+             WHERE l.from_id = ?1 ORDER BY l.id",
+        )?;
+        let outbound = out_stmt
+            .query_map([id], row_to_link)?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut in_stmt = self.conn.prepare(
+            "SELECT l.from_id, f.title, f.kind, l.relation, l.role, l.confidence,
+                    l.note, l.sources
+             FROM links l JOIN nodes f ON f.id = l.from_id
+             WHERE l.to_id = ?1 ORDER BY l.id",
+        )?;
+        let inbound = in_stmt
+            .query_map([id], row_to_link)?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut p_stmt = self.conn.prepare(
+            "SELECT code, file_path, node_id, message FROM problems
+             WHERE node_id = ?1 OR file_path = ?2 ORDER BY id",
+        )?;
+        let problems = rows_to_problems(&mut p_stmt, [id, summary.file_path.as_str()])?;
+
+        Ok(Some(NodeRecord {
+            entities: refs("entities")?,
+            concepts: refs("concepts")?,
+            summary,
+            outbound,
+            inbound,
+            problems,
+        }))
     }
 }
 
@@ -200,5 +321,62 @@ mod tests {
         assert_eq!(page.total, 5);
         assert_eq!(page.items.len(), 2);
         assert_eq!(page.items[0].id, "funding", "offset 1 skips pyramid");
+    }
+
+    #[test]
+    fn get_node_resolves_links_both_directions() {
+        let files: &[(&str, &str)] = &[
+            (
+                "events/a.md",
+                "---\nkind: event\ntitle: A\ndate: 1960\nlinks:\n  - to: b\n    relation: causes\n    note: chain\n  - to: ghost\n    relation: causes\n---\n",
+            ),
+            ("events/b.md", "---\nkind: event\ntitle: B\ndate: 1961\n---\n"),
+        ];
+        let (_dir, vault) = crate::testutil::vault_with(files);
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+
+        let a = index.get_node("a").unwrap().unwrap();
+        assert_eq!(a.summary.title, "A");
+        assert_eq!(a.outbound.len(), 2);
+        let live = a.outbound.iter().find(|l| l.other_id == "b").unwrap();
+        assert_eq!(live.other_title.as_deref(), Some("B"));
+        assert_eq!(live.other_kind.as_deref(), Some("event"));
+        assert_eq!(live.relation, "causes");
+        assert_eq!(live.note.as_deref(), Some("chain"));
+        let ghost = a.outbound.iter().find(|l| l.other_id == "ghost").unwrap();
+        assert!(ghost.other_title.is_none(), "dangling target has no title");
+        // a's dangling link shows up among a's problems
+        assert!(
+            a.problems.iter().any(|p| p.code
+                == chronos_core::problem::ProblemCode::LinkDangling),
+            "{:?}",
+            a.problems
+        );
+
+        let b = index.get_node("b").unwrap().unwrap();
+        assert_eq!(b.inbound.len(), 1);
+        assert_eq!(b.inbound[0].other_id, "a");
+        assert_eq!(b.inbound[0].other_title.as_deref(), Some("A"));
+
+        assert!(index.get_node("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn get_node_carries_entity_and_concept_refs() {
+        let files: &[(&str, &str)] = &[
+            (
+                "events/e.md",
+                "---\nkind: event\ntitle: E\ndate: 1970\nentities: [x]\nconcepts: [y]\n---\n",
+            ),
+            ("entities/x.md", "---\nkind: entity\nname: X\ntype: org\n---\n"),
+            ("concepts/y.md", "---\nkind: concept\nname: Y\n---\n"),
+        ];
+        let (_dir, vault) = crate::testutil::vault_with(files);
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+        let e = index.get_node("e").unwrap().unwrap();
+        assert_eq!(e.entities, vec!["x".to_string()]);
+        assert_eq!(e.concepts, vec!["y".to_string()]);
     }
 }

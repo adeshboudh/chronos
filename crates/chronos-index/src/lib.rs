@@ -6,7 +6,7 @@ pub mod queries;
 pub mod schema;
 
 pub use indexer::{FileRecord, IndexReport};
-pub use queries::{Filters, NodeSummary, Page};
+pub use queries::{Filters, NodeRecord, NodeSummary, Page, ResolvedLink};
 pub use schema::{INDEX_SCHEMA_VERSION, Index, IndexError};
 
 #[cfg(test)]
