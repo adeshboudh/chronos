@@ -232,6 +232,60 @@ impl Index {
         Ok(rows_to_problems(&mut stmt, [])?)
     }
 
+    /// Timeline window query (SD-8.3). Overlap semantics: dated nodes whose
+    /// span intersects `[win.start, win.end]`. `cap` bounds the row count;
+    /// when hit, `truncated` is true. v1 implements raw mode only (SD-2.1).
+    pub fn query_timeline(
+        &self,
+        win: TimelineWindow,
+        filters: &Filters,
+        cap: i64,
+    ) -> Result<TimelineSlice, IndexError> {
+        let (where_sql, params) = build_where(None, filters);
+        // Fetch cap+1 to detect truncation without a second COUNT query.
+        let sql = format!(
+            "SELECT id, kind, title, sort_key, sort_key_end, ongoing, precision, circa
+             FROM nodes
+             WHERE {where_sql}
+               AND sort_key IS NOT NULL
+               AND sort_key <= ?
+               AND (ongoing = 1 OR sort_key_end >= ?)
+             ORDER BY sort_key
+             LIMIT ?"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+
+        // build_where params (filter strings) come first, then win.end, win.start, cap+1.
+        // Use rusqlite::types::Value to mix String and i64 in one iter.
+        use rusqlite::types::Value;
+        let mut all: Vec<Value> = params.into_iter().map(Value::Text).collect();
+        all.push(Value::Integer(win.end));
+        all.push(Value::Integer(win.start));
+        all.push(Value::Integer(cap + 1));
+
+        let rows = stmt.query_map(rusqlite::params_from_iter(all), |r| {
+            Ok(TimelineMark {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                title: r.get(2)?,
+                sort_key: r.get(3)?,
+                // ongoing events have NULL sort_key_end; use i64::MAX as sentinel
+                // so the canvas pipeline gets a valid range (m.ongoing distinguishes
+                // truly-unbounded from a very large finite end).
+                sort_key_end: r.get::<_, Option<i64>>(4)?.unwrap_or(i64::MAX),
+                ongoing: r.get::<_, i64>(5)? != 0,
+                precision: r.get(6)?,
+                circa: r.get::<_, i64>(7)? != 0,
+            })
+        })?;
+        let mut marks = rows.collect::<Result<Vec<_>, _>>()?;
+        let truncated = marks.len() as i64 > cap;
+        if truncated {
+            marks.truncate(cap as usize);
+        }
+        Ok(TimelineSlice { marks, window: win, truncated })
+    }
+
     pub fn get_node(&self, id: &str) -> Result<Option<NodeRecord>, IndexError> {
         use rusqlite::OptionalExtension;
         let summary = self
@@ -324,6 +378,65 @@ mod tests {
         let mut index = Index::open_in_memory().unwrap();
         index.full_build(&vault).unwrap();
         (dir, index)
+    }
+
+    fn timeline_index() -> (tempfile::TempDir, Index) {
+        let files: &[(&str, &str)] = &[
+            // point inside window
+            ("events/inside.md", "---\nkind: event\ntitle: Inside\ndate: 1990\n---\n"),
+            // point before window
+            ("events/before.md", "---\nkind: event\ntitle: Before\ndate: 1800\n---\n"),
+            // point after window
+            ("events/after.md", "---\nkind: event\ntitle: After\ndate: 2100\n---\n"),
+            // range straddling the window's left edge
+            ("events/straddle.md", "---\nkind: event\ntitle: Straddle\nstart_date: 1850\nend_date: 1995\n---\n"),
+            // open/ongoing range starting before the window
+            ("events/ongoing.md", "---\nkind: event\ntitle: Ongoing\nstart_date: 1700\nend_date:\n---\n"),
+            // undated → must never appear
+            ("events/undated.md", "---\nkind: event\ntitle: Undated\n---\n"),
+        ];
+        let (dir, vault) = crate::testutil::vault_with(files);
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+        (dir, index)
+    }
+
+    #[test]
+    fn timeline_overlap_semantics() {
+        use chronos_core::days_from_epoch;
+        let (_d, index) = timeline_index();
+        // Window covers calendar years 1900..2000.
+        let win = TimelineWindow {
+            start: days_from_epoch(1900, 1, 1),
+            end: days_from_epoch(2000, 12, 31),
+        };
+        let slice = index.query_timeline(win, &Filters::default(), 10_000).unwrap();
+        let ids: std::collections::HashSet<&str> =
+            slice.marks.iter().map(|m| m.id.as_str()).collect();
+
+        assert!(ids.contains("inside"), "point inside window missing");
+        assert!(ids.contains("straddle"), "left-straddling range missing");
+        assert!(ids.contains("ongoing"), "ongoing range missing");
+        assert!(!ids.contains("before"), "point before window leaked in");
+        assert!(!ids.contains("after"), "point after window leaked in");
+        assert!(!ids.contains("undated"), "undated node leaked in");
+        assert!(!slice.truncated);
+        assert_eq!(slice.window, win);
+    }
+
+    #[test]
+    fn timeline_marks_sorted_by_sort_key() {
+        use chronos_core::days_from_epoch;
+        let (_d, index) = timeline_index();
+        let win = TimelineWindow {
+            start: days_from_epoch(-4000, 1, 1),
+            end: days_from_epoch(3000, 1, 1),
+        };
+        let slice = index.query_timeline(win, &Filters::default(), 10_000).unwrap();
+        let keys: Vec<i64> = slice.marks.iter().map(|m| m.sort_key).collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted, "marks not ordered by sort_key");
     }
 
     #[test]
