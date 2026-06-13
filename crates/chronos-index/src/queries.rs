@@ -192,6 +192,15 @@ impl Index {
         Ok(Page { items, total })
     }
 
+    /// Problems panel feed (SD-7.2): errors first, then by file.
+    pub fn list_problems(&self) -> Result<Vec<Problem>, IndexError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT code, file_path, node_id, message FROM problems
+             ORDER BY severity, file_path, id", // 'error' < 'warning' lexicographically
+        )?;
+        Ok(rows_to_problems(&mut stmt, [])?)
+    }
+
     pub fn get_node(&self, id: &str) -> Result<Option<NodeRecord>, IndexError> {
         use rusqlite::OptionalExtension;
         let summary = self
@@ -360,6 +369,32 @@ mod tests {
         assert_eq!(b.inbound[0].other_title.as_deref(), Some("A"));
 
         assert!(index.get_node("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn list_problems_orders_errors_first() {
+        let files: &[(&str, &str)] = &[
+            ("events/broken.md", "not a node"),
+            (
+                "events/dangler.md",
+                "---\nkind: event\ntitle: D\ndate: 1970\nlinks:\n  - to: ghost\n    relation: causes\n---\n",
+            ),
+        ];
+        let (_dir, vault) = crate::testutil::vault_with(files);
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+        let problems = index.list_problems().unwrap();
+        assert_eq!(problems.len(), 2);
+        assert_eq!(
+            problems[0].severity,
+            chronos_core::problem::Severity::Error,
+            "errors sort before warnings"
+        );
+        assert_eq!(problems[0].file_path, "events/broken.md");
+        assert_eq!(
+            problems[1].code,
+            chronos_core::problem::ProblemCode::LinkDangling
+        );
     }
 
     #[test]
