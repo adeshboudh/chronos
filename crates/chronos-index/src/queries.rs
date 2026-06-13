@@ -587,4 +587,19 @@ mod tests {
         assert_eq!(e.entities, vec!["x".to_string()]);
         assert_eq!(e.concepts, vec!["y".to_string()]);
     }
+
+    #[test]
+    fn timeline_truncates_at_cap() {
+        use chronos_core::days_from_epoch;
+        let (_d, index) = timeline_index();
+        let win = TimelineWindow {
+            start: days_from_epoch(-4000, 1, 1),
+            end: days_from_epoch(3000, 1, 1),
+        };
+        // Cap below the number of dated nodes in the fixture (5 dated: inside,
+        // before, after, straddle, ongoing — all overlap this very wide window).
+        let slice = index.query_timeline(win, &Filters::default(), 2).unwrap();
+        assert_eq!(slice.marks.len(), 2);
+        assert!(slice.truncated);
+    }
 }
