@@ -9,6 +9,7 @@ use chronos_core::Problem;
 pub enum ApiError {
     Validation { problems: Vec<Problem> },
     NotFound { id: String },
+    #[allow(dead_code)] // reserved for rename_node (M1)
     SlugConflict { id: String },
     Io { message: String },
     Index { message: String },
