@@ -35,3 +35,16 @@ export function zoomAt(vp: Viewport, factor: number, anchorX: number): Viewport 
 export function panBy(vp: Viewport, dxPx: number): Viewport {
   return { ...vp, centerDay: vp.centerDay - dxPx * vp.dpp };
 }
+
+/**
+ * The window to fetch: the visible range plus `marginScreens` of pre-fetch on each
+ * side, snapped to a power-of-two day grid. Snapping keeps the query key stable
+ * across small pans within a zoom band, so those pans hit the TanStack cache (SD-8.3).
+ */
+export function quantizeWindow(vp: Viewport, marginScreens = 1): TimelineWindow {
+  const visibleDays = vp.dpp * vp.width;
+  const step = Math.pow(2, Math.ceil(Math.log2(Math.max(visibleDays, 1))));
+  const lo = vp.centerDay - visibleDays * (0.5 + marginScreens);
+  const hi = vp.centerDay + visibleDays * (0.5 + marginScreens);
+  return { start: Math.floor(lo / step) * step, end: Math.ceil(hi / step) * step };
+}
