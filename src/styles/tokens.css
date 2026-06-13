@@ -1,0 +1,86 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+input, textarea, button, select { font-family: inherit; }
+
+:root {
+  /* Light palette */
+  --bg:          oklch(0.975 0.006 85);
+  --surface:     oklch(0.995 0.004 85);
+  --surface-2:   oklch(0.955 0.008 85);
+  --line:        oklch(0.90  0.008 85);
+  --line-strong: oklch(0.82  0.012 85);
+  --ink:         oklch(0.24  0.012 70);
+  --ink-2:       oklch(0.46  0.012 70);
+  --ink-3:       oklch(0.63  0.010 70);
+  --axis:        oklch(0.40  0.012 70);
+  --grid:        oklch(0.91  0.008 85);
+  --accent:      oklch(0.52  0.16  264);
+  --accent-ink:  oklch(0.99  0.01  264);
+  --shadow:      oklch(0.45  0.03  70 / 0.14);
+
+  /* Node kind colours */
+  --c-event:        oklch(0.64 0.17 52);
+  --c-event-bg:     oklch(0.95 0.045 60);
+  --c-document:     oklch(0.54 0.15 248);
+  --c-document-bg:  oklch(0.95 0.035 248);
+  --c-entity:       oklch(0.55 0.13 162);
+  --c-entity-bg:    oklch(0.95 0.04  162);
+  --c-concept:      oklch(0.55 0.18 305);
+  --c-concept-bg:   oklch(0.96 0.035 305);
+  --c-claim:        oklch(0.57 0.20 20);
+  --c-claim-bg:     oklch(0.95 0.045 24);
+
+  /* Relation colours */
+  --c-causes:      oklch(0.63 0.19 42);
+  --c-supports:    oklch(0.56 0.14 158);
+  --c-contradicts: oklch(0.57 0.21 18);
+  --c-involves:    oklch(0.60 0.05 265);
+}
+
+[data-theme="dark"] {
+  --bg:          oklch(0.185 0.012 264);
+  --surface:     oklch(0.225 0.014 264);
+  --surface-2:   oklch(0.275 0.016 264);
+  --line:        oklch(0.32  0.016 264);
+  --line-strong: oklch(0.44  0.02  264);
+  --ink:         oklch(0.94  0.006 85);
+  --ink-2:       oklch(0.75  0.010 85);
+  --ink-3:       oklch(0.58  0.014 264);
+  --axis:        oklch(0.72  0.012 85);
+  --grid:        oklch(0.30  0.014 264);
+  --accent:      oklch(0.68  0.15  264);
+  --accent-ink:  oklch(0.16  0.02  264);
+  --shadow:      oklch(0 0 0 / 0.45);
+
+  --c-event:        oklch(0.75 0.16 58);
+  --c-event-bg:     oklch(0.34 0.06 55);
+  --c-document:     oklch(0.72 0.14 250);
+  --c-document-bg:  oklch(0.32 0.06 250);
+  --c-entity:       oklch(0.73 0.13 162);
+  --c-entity-bg:    oklch(0.32 0.05 162);
+  --c-concept:      oklch(0.73 0.16 305);
+  --c-concept-bg:   oklch(0.33 0.06 305);
+  --c-claim:        oklch(0.72 0.17 22);
+  --c-claim-bg:     oklch(0.34 0.07 22);
+}
+
+/* App shell */
+#root {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
