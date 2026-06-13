@@ -26,5 +26,6 @@ describe("cluster", () => {
     expect(clusters[0].startDay).toBe(0);    // centerDay + index*240
     expect(clusters[0].endDay).toBe(240);
     expect(clusters[0].centerDay).toBe(120);
+    expect(clusters[0].x).toBe(512);         // (120-0)/10 + 500 = 512
   });
 });

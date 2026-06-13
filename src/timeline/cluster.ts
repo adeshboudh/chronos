@@ -10,6 +10,7 @@ export interface ClusterResult {
 /** Buckets holding more than `threshold` marks collapse to a counted pill (SD-8.3). */
 export function cluster(buckets: Bucket[], vp: Viewport, bucketPx = 24, threshold = 3): ClusterResult {
   const widthDays = bucketPx * vp.dpp;
+  if (widthDays === 0) return { points: [], clusters: [] };
   const points: PointMark[] = [];
   const clusters: ClusterPill[] = [];
   for (const b of buckets) {
