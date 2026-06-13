@@ -12,6 +12,6 @@ export function bucketize(points: TimelineMark[], vp: Viewport, bucketPx = 24): 
     else map.set(index, [m]);
   }
   return [...map.entries()]
-    .map(([index, marks]) => ({ index, marks }))
+    .map(([index, marks]) => ({ index, marks: marks.slice().sort((a, b) => a.sort_key - b.sort_key) }))
     .sort((a, b) => a.index - b.index);
 }

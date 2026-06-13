@@ -28,4 +28,11 @@ describe("buildRenderPlan", () => {
     const xs = plan.points.map((p) => p.x);
     expect(xs).toEqual([...xs].sort((m, n) => m - n));
   });
+  it("emits points x-sorted even when input order is reversed", () => {
+    // Two marks in the same bucket (days 10 and 50 both in bucket index 0 with widthDays=240)
+    // Input order is reverse of sort_key order
+    const plan = buildRenderPlan([pt("late", 50), pt("early", 10)], vp);
+    const xs = plan.points.map((p) => p.x);
+    expect(xs).toEqual([...xs].sort((m, n) => m - n));
+  });
 });
