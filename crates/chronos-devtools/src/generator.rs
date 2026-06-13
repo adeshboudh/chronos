@@ -179,7 +179,55 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
         });
     }
 
-    // Push events into nodes (link webs added in Task 5).
+    // ── link webs ────────────────────────────────────────────────────────────
+    // Build edges only after all event ids exist, so targets resolve.
+    use chronos_core::model::{Link, Relation};
+
+    let n = events.len();
+    for i in 0..n {
+        let mut links: Vec<Link> = Vec::new();
+        // causes: chain to an earlier event ~30% of the time.
+        if i > 0 && r.chance(30) {
+            let target = r.pick(i); // strictly earlier → no self-link, acyclic-ish
+            links.push(Link {
+                to: event_id(target),
+                relation: Relation::Causes,
+                role: None,
+                confidence: None,
+                note: None,
+                sources: vec![],
+                extra: Default::default(),
+            });
+        }
+        // part_of: ~15% nest under an earlier event.
+        if i > 0 && r.chance(15) {
+            let parent = r.pick(i);
+            links.push(Link {
+                to: event_id(parent),
+                relation: Relation::PartOf,
+                role: None,
+                confidence: None,
+                note: None,
+                sources: vec![],
+                extra: Default::default(),
+            });
+        }
+        // involves: explicit edge to an entity ~25% (in addition to entities[]).
+        if r.chance(25) {
+            links.push(Link {
+                to: entity_id(r.pick(ENTITY_POOL)),
+                relation: Relation::Involves,
+                role: None,
+                confidence: None,
+                note: None,
+                sources: vec![],
+                extra: Default::default(),
+            });
+        }
+        events[i].links = links;
+    }
+
+    // Push events into nodes.
     for e in events {
         nodes.push(Node::Event(e));
     }
@@ -206,6 +254,33 @@ mod plan_tests {
         // Entities + concepts pools exist so events have something to reference.
         assert!(a.nodes.iter().any(|n| matches!(n, Node::Entity(_))));
         assert!(a.nodes.iter().any(|n| matches!(n, Node::Concept(_))));
+    }
+
+    #[test]
+    fn events_carry_valid_links() {
+        use chronos_core::model::Relation;
+        let plan = generate(&GenConfig { events: 300, bce: true, seed: 11 });
+        let event_ids: std::collections::HashSet<String> = plan
+            .nodes
+            .iter()
+            .filter(|n| matches!(n, Node::Event(_)))
+            .map(|n| n.id().to_string())
+            .collect();
+
+        let mut total_links = 0;
+        for n in &plan.nodes {
+            if let Node::Event(e) = n {
+                for l in &e.links {
+                    total_links += 1;
+                    // causes / part_of target other events that exist.
+                    if matches!(l.relation, Relation::Causes | Relation::PartOf) {
+                        assert!(event_ids.contains(&l.to), "dangling event link: {}", l.to);
+                        assert_ne!(l.to, e.id, "self-link generated");
+                    }
+                }
+            }
+        }
+        assert!(total_links > 0, "no links generated");
     }
 
     #[test]
