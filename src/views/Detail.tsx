@@ -1,24 +1,24 @@
 import { useNode, useDelete } from "../api/hooks";
-import { useUi } from "../stores/ui";
+import { useUi, type EditingKind } from "../stores/ui";
 import { EventForm } from "../forms/EventForm";
 import { DocumentForm } from "../forms/DocumentForm";
 
 export function Detail() {
   const selectedId = useUi((s) => s.selectedId);
-  const draft = useUi((s) => s.draft);
+  const editing = useUi((s) => s.editing);
   const openEdit = useUi((s) => s.openEdit);
   const openCreate = useUi((s) => s.openCreate);
-  const closeDraft = useUi((s) => s.closeDraft);
-  const editingId = draft?.editingId ?? null;
+  const closeEditing = useUi((s) => s.closeEditing);
+  const editingId = editing?.editingId ?? null;
   const { data: node } = useNode(editingId ?? selectedId);
   const del = useDelete();
 
-  if (draft) {
-    const Form = draft.kind === "event" ? EventForm : DocumentForm;
+  if (editing && (editing.kind === "event" || editing.kind === "document")) {
+    const Form = editing.kind === "event" ? EventForm : DocumentForm;
     return (
       <Form
         editingDetail={editingId && node ? node : null}
-        onDone={closeDraft}
+        onDone={closeEditing}
       />
     );
   }
@@ -67,7 +67,7 @@ export function Detail() {
       )}
       <footer>
         <button
-          onClick={() => openEdit(node.kind as "event" | "document", node.id)}
+          onClick={() => openEdit(node.kind as EditingKind, node.id)}
         >
           Edit
         </button>

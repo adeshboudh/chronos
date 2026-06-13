@@ -1,7 +1,8 @@
 import { create } from "zustand";
 
 export type View = "library" | "timeline";
-export type DraftMode = { kind: "event" | "document"; editingId: string | null } | null;
+export type EditingKind = "event" | "document" | "entity" | "concept" | "claim";
+export type EditingState = { kind: EditingKind; editingId: string | null } | null;
 
 /** Logical timeline viewport (SD-8.1). Width/height are measured by the component each frame. */
 export interface ViewportState {
@@ -15,25 +16,39 @@ const DEFAULT_VIEWPORT: ViewportState = { centerDay: 10_957, dpp: 30 };
 interface UiState {
   view: View;
   selectedId: string | null;
-  draft: DraftMode;
+  editing: EditingState;
   viewport: ViewportState;
+  theme: "light" | "dark";
+  showProblems: boolean;
+  search: string;
+
   setView: (v: View) => void;
   select: (id: string | null) => void;
   setViewport: (vp: ViewportState) => void;
-  openCreate: (kind: "event" | "document") => void;
-  openEdit: (kind: "event" | "document", id: string) => void;
-  closeDraft: () => void;
+  openCreate: (kind: EditingKind) => void;
+  openEdit: (kind: EditingKind, id: string) => void;
+  closeEditing: () => void;
+  toggleTheme: () => void;
+  toggleProblems: () => void;
+  setSearch: (s: string) => void;
 }
 
 export const useUi = create<UiState>((set) => ({
   view: "library",
   selectedId: null,
-  draft: null,
+  editing: null,
   viewport: DEFAULT_VIEWPORT,
+  theme: "light",
+  showProblems: false,
+  search: "",
+
   setView: (view) => set({ view }),
-  select: (id) => set({ selectedId: id, draft: null }),
+  select: (id) => set({ selectedId: id, editing: null }),
   setViewport: (viewport) => set({ viewport }),
-  openCreate: (kind) => set({ draft: { kind, editingId: null } }),
-  openEdit: (kind, id) => set({ draft: { kind, editingId: id }, selectedId: id }),
-  closeDraft: () => set({ draft: null }),
+  openCreate: (kind) => set({ editing: { kind, editingId: null } }),
+  openEdit: (kind, id) => set({ editing: { kind, editingId: id }, selectedId: id }),
+  closeEditing: () => set({ editing: null }),
+  toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
+  toggleProblems: () => set((s) => ({ showProblems: !s.showProblems })),
+  setSearch: (search) => set({ search }),
 }));
