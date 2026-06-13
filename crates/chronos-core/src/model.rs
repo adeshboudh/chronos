@@ -221,10 +221,8 @@ pub enum EventDate {
     Range { start: Edtf, end: Option<Edtf> },
 }
 
-/// `EventDate` serializes as `{"date": "..."}` for a point or
-/// `{"start_date": "...", "end_date": "..."}` for a range. Ongoing ranges omit
-/// `end_date` entirely. This mirrors the frontmatter shape so Tauri commands
-/// can accept the same structure the UI builds from parsed nodes.
+// Serde impl for the Tauri command boundary (JSON). This shape does NOT match
+// the vault frontmatter format; use `serialize_node` / `frontmatter.rs` for files.
 impl Serialize for EventDate {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
@@ -511,6 +509,8 @@ pub struct DraftEntity {
     pub name: String,
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// Defaults to `EntityType::Person` in `into_node()` when `None`, because
+    /// `Entity::entity_type` is required (non-`Option`).
     pub entity_type: Option<EntityType>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -542,6 +542,8 @@ pub struct DraftConcept {
 pub struct DraftClaim {
     pub id: Option<Slug>,
     pub statement: String,
+    /// Defaults to `ClaimStatus::Open` in `into_node()` when `None`, because
+    /// `Claim::status` is required (non-`Option`).
     pub status: Option<ClaimStatus>,
     #[serde(default)]
     pub tags: Vec<String>,
