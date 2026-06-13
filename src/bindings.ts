@@ -37,6 +37,14 @@ async reindex(full: boolean) : Promise<Result<IndexReport, ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async queryTimeline(window: TimelineWindow, filters: Filters | null, mode: string | null) : Promise<Result<TimelineSlice, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("query_timeline", { window, filters, mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async upsertNode(draft: Draft, dryRun: boolean) : Promise<Result<NodeDetail, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("upsert_node", { draft, dryRun }) };
@@ -159,6 +167,21 @@ export type ResolvedLink = { other_id: string;
  */
 other_title: string | null; other_kind: string | null; relation: string; role: string | null; confidence: string | null; note: string | null; sources: string[] }
 export type Severity = "error" | "warning"
+/**
+ * One drawable mark. Lean by design — the timeline renders thousands, so this
+ * carries only what the canvas pipeline needs (no tags/meta/file_path).
+ */
+export type TimelineMark = { id: string; kind: string; title: string; sort_key: number; sort_key_end: number; ongoing: boolean; precision: string | null; circa: boolean }
+/**
+ * `query_timeline` result. `truncated` is set when the safety cap clipped the
+ * window (frontend should narrow the window or zoom in).
+ */
+export type TimelineSlice = { marks: TimelineMark[]; window: TimelineWindow; truncated: boolean }
+/**
+ * A timeline viewport window in signed days-from-epoch (the same unit as
+ * `sort_key`). Half-open math is handled in SQL via overlap (SD-8.3).
+ */
+export type TimelineWindow = { start: number; end: number }
 export type VaultChanged = { changed: string[]; removed: string[]; source: string }
 
 /** tauri-specta globals **/
