@@ -19,6 +19,37 @@ pub struct Filters {
     pub concepts: Vec<String>,
 }
 
+/// A timeline viewport window in signed days-from-epoch (the same unit as
+/// `sort_key`). Half-open math is handled in SQL via overlap (SD-8.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct TimelineWindow {
+    pub start: i64,
+    pub end: i64,
+}
+
+/// One drawable mark. Lean by design — the timeline renders thousands, so this
+/// carries only what the canvas pipeline needs (no tags/meta/file_path).
+#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+pub struct TimelineMark {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub sort_key: i64,
+    pub sort_key_end: i64,
+    pub ongoing: bool,
+    pub precision: Option<String>,
+    pub circa: bool,
+}
+
+/// `query_timeline` result. `truncated` is set when the safety cap clipped the
+/// window (frontend should narrow the window or zoom in).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct TimelineSlice {
+    pub marks: Vec<TimelineMark>,
+    pub window: TimelineWindow,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct NodeSummary {
     pub id: String,
