@@ -26,6 +26,9 @@ describe("clampDpp", () => {
     expect(clampDpp(1e6, 1000)).toBeCloseTo(146.1, 3); // coarsest = 146100/1000
     expect(clampDpp(1e-9, 1000)).toBeCloseTo(0.003, 6); // finest = 3/1000
   });
+  it("returns dpp unchanged when width is zero", () => {
+    expect(clampDpp(10, 0)).toBe(10);
+  });
 });
 
 describe("zoomAt", () => {

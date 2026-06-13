@@ -18,6 +18,7 @@ export function viewportWindow(vp: Viewport): TimelineWindow {
 }
 
 export function clampDpp(dpp: number, width: number): number {
+  if (width <= 0) return dpp;
   const max = DAYS_VISIBLE_MAX / width;
   const min = DAYS_VISIBLE_MIN / width;
   return Math.min(max, Math.max(min, dpp));
