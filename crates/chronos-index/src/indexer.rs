@@ -1,9 +1,12 @@
 //! Full build, mtime-incremental, single-file rows (SD-6.1).
 //! Only this module writes data rows; queries.rs is read-only.
 
+use std::collections::{HashMap, HashSet};
+
 use chronos_core::frontmatter::parse_node;
-use chronos_core::model::{EventDate, Node};
+use chronos_core::model::{EventDate, Kind, Node, Relation};
 use chronos_core::problem::{Problem, ProblemCode};
+use chronos_core::vault::Vault;
 use rusqlite::{Connection, params};
 
 /// One vault file ready for indexing.
@@ -195,6 +198,167 @@ fn meta_json(node: &Node) -> serde_json::Value {
         }),
         Node::Claim(c) => serde_json::json!({ "status": c.status.as_str() }),
     }
+}
+
+/// Delete + recompute every cross-file problem (plan decision 1).
+/// E_SLUG_DUP is file-attached (written by build passes), not touched here.
+pub(crate) fn revalidate_cross(conn: &Connection, vault: &Vault) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM problems WHERE code IN
+         ('E_RELATION_KIND','E_DUP_DIRECTION','E_LINK_DANGLING','W_ASSET_MISSING')",
+        [],
+    )?;
+    let mut found: Vec<Problem> = Vec::new();
+
+    let ids: HashSet<String> = {
+        let mut stmt = conn.prepare("SELECT id FROM nodes")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let kinds: HashMap<String, (String, String)> = {
+        // id -> (kind, file_path)
+        let mut stmt = conn.prepare("SELECT id, kind, file_path FROM nodes")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+
+    // -- links: dangling targets/sources + relation table, from- and to-side
+    let link_rows: Vec<(String, String, String, String)> = {
+        let mut stmt =
+            conn.prepare("SELECT from_id, to_id, relation, sources FROM links")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let pair_set: HashSet<(String, String, String)> = link_rows
+        .iter()
+        .map(|(f, t, r, _)| (f.clone(), t.clone(), r.clone()))
+        .collect();
+
+    for (from, to, rel_str, sources) in &link_rows {
+        let Some((from_kind, path)) = kinds.get(from) else { continue };
+        let path = path.as_str();
+
+        if !ids.contains(to) {
+            found.push(Problem::new(
+                ProblemCode::LinkDangling,
+                path,
+                Some(from),
+                format!("link target '{to}' does not exist"),
+            ));
+        }
+        let srcs: Vec<String> = serde_json::from_str(sources).unwrap_or_default();
+        for s in &srcs {
+            if !ids.contains(s) {
+                found.push(Problem::new(
+                    ProblemCode::LinkDangling,
+                    path,
+                    Some(from),
+                    format!("link source '{s}' does not exist"),
+                ));
+            }
+        }
+
+        let (Some(rel), Some(fk)) = (Relation::from_str(rel_str), Kind::from_str(from_kind))
+        else {
+            continue;
+        };
+        if !rel.allowed_from(fk) {
+            found.push(Problem::new(
+                ProblemCode::RelationKind,
+                path,
+                Some(from),
+                format!("{} cannot originate from a {} (§5.6)", rel.as_str(), fk.as_str()),
+            ));
+        } else if let Some(tk) = kinds.get(to).and_then(|(k, _)| Kind::from_str(k))
+            && !rel.allowed(fk, tk)
+        {
+            found.push(Problem::new(
+                ProblemCode::RelationKind,
+                path,
+                Some(from),
+                format!(
+                    "{} cannot point from {} to {} ('{to}', §5.6)",
+                    rel.as_str(),
+                    fk.as_str(),
+                    tk.as_str()
+                ),
+            ));
+        }
+
+        // duplicate direction: flag once per pair, on the lexicographically
+        // smaller endpoint (related_to is symmetric per SD-5.1; same-relation
+        // reversal of any relation is the §5.6 both-directions error)
+        if from < to && pair_set.contains(&(to.clone(), from.clone(), rel_str.clone())) {
+            found.push(Problem::new(
+                ProblemCode::DupDirection,
+                path,
+                Some(from),
+                format!("'{}' stored in both directions between '{from}' and '{to}'", rel_str),
+            ));
+        }
+    }
+
+    // -- node_refs: dangling entities[]/concepts[]
+    {
+        let mut stmt = conn.prepare(
+            "SELECT r.node_id, r.ref_id, r.ref_field, n.file_path
+             FROM node_refs r JOIN nodes n ON n.id = r.node_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (node_id, ref_id, field, path) = row?;
+            if !ids.contains(&ref_id) {
+                found.push(Problem::new(
+                    ProblemCode::LinkDangling,
+                    path.as_str(),
+                    Some(&node_id),
+                    format!("{field} ref '{ref_id}' does not exist"),
+                ));
+            }
+        }
+    }
+
+    // -- documents whose file_path asset is gone
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id, file_path, json_extract(meta, '$.file_path') FROM nodes
+             WHERE kind = 'document' AND json_extract(meta, '$.file_path') IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, path, asset) = row?;
+            if !vault.root().join(&asset).exists() {
+                found.push(Problem::new(
+                    ProblemCode::AssetMissing,
+                    path.as_str(),
+                    Some(&id),
+                    format!("attached file '{asset}' not found in vault"),
+                ));
+            }
+        }
+    }
+
+    for p in &found {
+        insert_problem(conn, p)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -406,5 +570,151 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM node_fts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(fts, 1, "exactly one FTS row after reindex");
+    }
+
+    fn codes(index: &Index) -> Vec<String> {
+        let mut stmt = index
+            .conn
+            .prepare("SELECT code FROM problems ORDER BY code")
+            .unwrap();
+        let v = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        v
+    }
+
+    #[test]
+    fn cross_pass_flags_dangling_targets_sources_and_refs() {
+        let (_dir, vault) = crate::testutil::vault_with(&[(
+            "events/t.md",
+            "---\nkind: event\ntitle: T\ndate: 1962\nentities: [ghost-entity]\nlinks:\n  - to: ghost-event\n    relation: causes\n    sources: [ghost-doc]\n---\n",
+        )]);
+        let index = Index::open_in_memory().unwrap();
+        write_file_rows(
+            &index.conn,
+            &FileRecord {
+                id: "t",
+                rel_path: "events/t.md",
+                mtime: 1,
+                content: &std::fs::read_to_string(vault.root().join("events/t.md")).unwrap(),
+            },
+        )
+        .unwrap();
+        revalidate_cross(&index.conn, &vault).unwrap();
+        assert_eq!(
+            codes(&index),
+            vec!["E_LINK_DANGLING", "E_LINK_DANGLING", "E_LINK_DANGLING"],
+            "link target + source + entity ref all dangle"
+        );
+        let sev: String = index
+            .conn
+            .query_row("SELECT DISTINCT severity FROM problems", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sev, "warning");
+    }
+
+    #[test]
+    fn cross_pass_relation_kind_both_sides() {
+        let files: &[(&str, &str)] = &[
+            // from-side violation: entity cannot 'causes'
+            (
+                "entities/o.md",
+                "---\nkind: entity\nname: O\ntype: org\nlinks:\n  - to: e1\n    relation: causes\n---\n",
+            ),
+            // to-side violation: involves must point at an entity, not an event
+            (
+                "events/e1.md",
+                "---\nkind: event\ntitle: E1\ndate: 1962\nlinks:\n  - to: e2\n    relation: involves\n---\n",
+            ),
+            ("events/e2.md", "---\nkind: event\ntitle: E2\ndate: 1963\n---\n"),
+        ];
+        let (_dir, vault) = crate::testutil::vault_with(files);
+        let index = Index::open_in_memory().unwrap();
+        for (rel, _) in files {
+            let id = rel.rsplit('/').next().unwrap().trim_end_matches(".md");
+            let content = std::fs::read_to_string(vault.root().join(rel)).unwrap();
+            write_file_rows(
+                &index.conn,
+                &FileRecord { id, rel_path: rel, mtime: 1, content: &content },
+            )
+            .unwrap();
+        }
+        revalidate_cross(&index.conn, &vault).unwrap();
+        let n: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM problems WHERE code='E_RELATION_KIND'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2, "{:?}", codes(&index));
+        // pass is idempotent: rerun does not duplicate rows
+        // (e1 and e2 both exist, so there are no dangling rows — total is 2)
+        revalidate_cross(&index.conn, &vault).unwrap();
+        let n2: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n2, 2);
+    }
+
+    #[test]
+    fn cross_pass_duplicate_direction() {
+        let files: &[(&str, &str)] = &[
+            (
+                "entities/a.md",
+                "---\nkind: entity\nname: A\ntype: org\nlinks:\n  - to: b\n    relation: related_to\n---\n",
+            ),
+            (
+                "entities/b.md",
+                "---\nkind: entity\nname: B\ntype: org\nlinks:\n  - to: a\n    relation: related_to\n---\n",
+            ),
+        ];
+        let (_dir, vault) = crate::testutil::vault_with(files);
+        let index = Index::open_in_memory().unwrap();
+        for (rel, _) in files {
+            let id = rel.rsplit('/').next().unwrap().trim_end_matches(".md");
+            let content = std::fs::read_to_string(vault.root().join(rel)).unwrap();
+            write_file_rows(
+                &index.conn,
+                &FileRecord { id, rel_path: rel, mtime: 1, content: &content },
+            )
+            .unwrap();
+        }
+        revalidate_cross(&index.conn, &vault).unwrap();
+        let n: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM problems WHERE code='E_DUP_DIRECTION'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "one problem per pair, not two: {:?}", codes(&index));
+    }
+
+    #[test]
+    fn cross_pass_asset_missing() {
+        let (_dir, vault) = crate::testutil::vault_with(&[(
+            "documents/d.md",
+            "---\nkind: document\ntitle: D\nfile_path: assets/nope.pdf\n---\n",
+        )]);
+        let index = Index::open_in_memory().unwrap();
+        let content = std::fs::read_to_string(vault.root().join("documents/d.md")).unwrap();
+        write_file_rows(
+            &index.conn,
+            &FileRecord { id: "d", rel_path: "documents/d.md", mtime: 1, content: &content },
+        )
+        .unwrap();
+        revalidate_cross(&index.conn, &vault).unwrap();
+        assert_eq!(codes(&index), vec!["W_ASSET_MISSING"]);
+
+        // create the asset; rerun; problem clears (SD-11.2 problems lifecycle)
+        std::fs::write(vault.root().join("assets/nope.pdf"), b"x").unwrap();
+        revalidate_cross(&index.conn, &vault).unwrap();
+        assert!(codes(&index).is_empty());
     }
 }
