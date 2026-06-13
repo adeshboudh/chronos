@@ -18,3 +18,25 @@ pub use model::{
 pub use problem::{Problem, ProblemCode, Severity};
 pub use slug::{dedupe, slugify};
 pub use vault::{ScanEntry, Vault, VaultConfig};
+
+#[cfg(test)]
+mod specta_smoke {
+    use specta::Type;
+
+    fn assert_type<T: Type>() {}
+
+    #[test]
+    fn boundary_types_implement_specta_type() {
+        assert_type::<crate::Node>();
+        assert_type::<crate::Link>();
+        assert_type::<crate::EventDate>();
+        assert_type::<crate::Edtf>();
+        assert_type::<crate::Precision>();
+        assert_type::<crate::Problem>();
+        assert_type::<crate::ProblemCode>();
+        assert_type::<crate::Severity>();
+        assert_type::<crate::Relation>();
+        assert_type::<crate::Confidence>();
+        assert_type::<crate::Kind>();
+    }
+}

@@ -34,7 +34,7 @@ pub(crate) fn last_day_of_month(year: i32, month: u32) -> u32 {
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Precision {
     Day,
@@ -242,8 +242,27 @@ impl Edtf {
     }
 }
 
+/// Specta sees `Edtf` as a plain `String` on the TypeScript boundary (the raw
+/// EDTF token, e.g. `"1947-08-15"` or `"194X~"`). Private fields make derive
+/// impractical; this manual impl is the canonical solution (SD-A1).
+impl specta::Type for Edtf {
+    fn inline(
+        type_map: &mut specta::TypeCollection,
+        generics: specta::Generics,
+    ) -> specta::datatype::DataType {
+        <String as specta::Type>::inline(type_map, generics)
+    }
+
+    fn reference(
+        type_map: &mut specta::TypeCollection,
+        generics: &[specta::datatype::DataType],
+    ) -> specta::datatype::reference::Reference {
+        <String as specta::Type>::reference(type_map, generics)
+    }
+}
+
 /// A user-entered date: a point or a range (open end = ongoing).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, specta::Type)]
 pub enum DateInput {
     Point(Edtf),
     Range { start: Edtf, end: Option<Edtf> },

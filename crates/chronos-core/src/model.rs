@@ -6,7 +6,7 @@ use crate::edtf::Edtf;
 
 pub type Extras = BTreeMap<String, serde_yaml_ng::Value>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Event,
@@ -50,7 +50,7 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum Relation {
     Causes,
@@ -131,7 +131,7 @@ impl Relation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Confidence {
     Established,
@@ -151,7 +151,7 @@ impl Confidence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum EntityType {
     Person,
@@ -175,7 +175,7 @@ impl EntityType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum ClaimStatus {
     Open,
@@ -196,7 +196,7 @@ impl ClaimStatus {
 }
 
 /// Typed, annotated edge (§5.6). Field order is the canonical frontmatter order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct Link {
     pub to: String,
     pub relation: Relation,
@@ -208,12 +208,14 @@ pub struct Link {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// Extra/unknown frontmatter fields. Not exposed on the TypeScript boundary.
     #[serde(flatten)]
+    #[specta(skip)]
     pub extra: Extras,
 }
 
 /// §5.1 date invariant made unrepresentable-wrong by construction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, specta::Type)]
 pub enum EventDate {
     Point(Edtf),
     Range { start: Edtf, end: Option<Edtf> },
@@ -236,7 +238,7 @@ impl EventDate {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Event {
     pub id: String,
     pub title: String,
@@ -246,10 +248,11 @@ pub struct Event {
     pub concepts: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    #[specta(skip)]
     pub extra: Extras,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Document {
     pub id: String,
     pub title: String,
@@ -261,10 +264,11 @@ pub struct Document {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    #[specta(skip)]
     pub extra: Extras,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Entity {
     pub id: String,
     pub name: String,
@@ -273,20 +277,22 @@ pub struct Entity {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    #[specta(skip)]
     pub extra: Extras,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Concept {
     pub id: String,
     pub name: String,
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    #[specta(skip)]
     pub extra: Extras,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Claim {
     pub id: String,
     pub statement: String,
@@ -294,10 +300,11 @@ pub struct Claim {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    #[specta(skip)]
     pub extra: Extras,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, specta::Type)]
 pub enum Node {
     Event(Event),
     Document(Document),
