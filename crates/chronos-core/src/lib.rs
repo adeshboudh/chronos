@@ -9,8 +9,8 @@ pub mod slug;
 pub mod validate;
 pub mod vault;
 
-pub use edtf::{days_from_epoch, parse_input, DateInput, Edtf, EdtfError, Precision};
-pub use frontmatter::{parse_node, serialize_node, ParseOutcome};
+pub use edtf::{DateInput, Edtf, EdtfError, Precision, days_from_epoch, parse_input};
+pub use frontmatter::{ParseOutcome, parse_node, serialize_node};
 pub use model::{
     Claim, ClaimStatus, Concept, Confidence, Document, Entity, EntityType, Event, EventDate,
     Extras, Kind, Link, Node, Relation,

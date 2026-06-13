@@ -120,7 +120,9 @@ pub(crate) fn rows_to_problems(
     for row in rows {
         let (code, file_path, node_id, message) = row?;
         // unknown codes (future schema) are skipped, never a panic
-        let Some(code) = ProblemCode::from_wire(&code) else { continue };
+        let Some(code) = ProblemCode::from_wire(&code) else {
+            continue;
+        };
         out.push(Problem::new(code, file_path, node_id.as_deref(), message));
     }
     Ok(out)
@@ -136,9 +138,7 @@ fn build_where(kind: Option<Kind>, f: &Filters) -> (String, Vec<String>) {
         params.push(k.as_str().to_string());
     }
     for t in &f.tags {
-        clauses.push(
-            "EXISTS (SELECT 1 FROM json_each(nodes.tags) je WHERE je.value = ?)".into(),
-        );
+        clauses.push("EXISTS (SELECT 1 FROM json_each(nodes.tags) je WHERE je.value = ?)".into());
         params.push(t.clone());
     }
     for e in &f.entities {
@@ -211,7 +211,9 @@ impl Index {
                 row_to_summary,
             )
             .optional()?;
-        let Some(summary) = summary else { return Ok(None) };
+        let Some(summary) = summary else {
+            return Ok(None);
+        };
 
         let refs = |field: &str| -> Result<Vec<String>, rusqlite::Error> {
             let mut stmt = self.conn.prepare(
@@ -278,8 +280,14 @@ mod tests {
                 "events/funding.md",
                 "---\nkind: event\ntitle: Funding\ndate: 2019-07\nlinks:\n  - to: openai\n    relation: involves\n---\n",
             ),
-            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
-            ("concepts/scaling.md", "---\nkind: concept\nname: Scaling\n---\n"),
+            (
+                "entities/openai.md",
+                "---\nkind: entity\nname: OpenAI\ntype: org\n---\n",
+            ),
+            (
+                "concepts/scaling.md",
+                "---\nkind: concept\nname: Scaling\n---\n",
+            ),
         ];
         let (dir, vault) = crate::testutil::vault_with(files);
         let mut index = Index::open_in_memory().unwrap();
@@ -294,7 +302,10 @@ mod tests {
         assert_eq!(page.total, 5);
         let ids: Vec<&str> = page.items.iter().map(|n| n.id.as_str()).collect();
         // dated ascending (BCE first), then undated ordered by title
-        assert_eq!(ids, vec!["pyramid", "funding", "launch", "openai", "scaling"]);
+        assert_eq!(
+            ids,
+            vec!["pyramid", "funding", "launch", "openai", "scaling"]
+        );
         assert!(page.items[0].sort_key.unwrap() < -1_000_000);
         assert_eq!(page.items[0].tags, vec!["ancient".to_string()]);
     }
@@ -303,11 +314,19 @@ mod tests {
     fn list_filters_by_kind_and_tag() {
         let (_dir, index) = built_index();
         let page = index
-            .list_nodes(Some(chronos_core::model::Kind::Event), &Filters::default(), 100, 0)
+            .list_nodes(
+                Some(chronos_core::model::Kind::Event),
+                &Filters::default(),
+                100,
+                0,
+            )
             .unwrap();
         assert_eq!(page.total, 3);
 
-        let f = Filters { tags: vec!["ai".into()], ..Default::default() };
+        let f = Filters {
+            tags: vec!["ai".into()],
+            ..Default::default()
+        };
         let page = index.list_nodes(None, &f, 100, 0).unwrap();
         assert_eq!(page.total, 1);
         assert_eq!(page.items[0].id, "launch");
@@ -317,7 +336,10 @@ mod tests {
     fn entity_filter_unions_refs_and_involves_links() {
         let (_dir, index) = built_index();
         // launch references openai via entities[]; funding via an involves link
-        let f = Filters { entities: vec!["openai".into()], ..Default::default() };
+        let f = Filters {
+            entities: vec!["openai".into()],
+            ..Default::default()
+        };
         let page = index.list_nodes(None, &f, 100, 0).unwrap();
         let ids: Vec<&str> = page.items.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, vec!["funding", "launch"], "union semantics (SD-6.3)");
@@ -339,7 +361,10 @@ mod tests {
                 "events/a.md",
                 "---\nkind: event\ntitle: A\ndate: 1960\nlinks:\n  - to: b\n    relation: causes\n    note: chain\n  - to: ghost\n    relation: causes\n---\n",
             ),
-            ("events/b.md", "---\nkind: event\ntitle: B\ndate: 1961\n---\n"),
+            (
+                "events/b.md",
+                "---\nkind: event\ntitle: B\ndate: 1961\n---\n",
+            ),
         ];
         let (_dir, vault) = crate::testutil::vault_with(files);
         let mut index = Index::open_in_memory().unwrap();
@@ -357,8 +382,9 @@ mod tests {
         assert!(ghost.other_title.is_none(), "dangling target has no title");
         // a's dangling link shows up among a's problems
         assert!(
-            a.problems.iter().any(|p| p.code
-                == chronos_core::problem::ProblemCode::LinkDangling),
+            a.problems
+                .iter()
+                .any(|p| p.code == chronos_core::problem::ProblemCode::LinkDangling),
             "{:?}",
             a.problems
         );
@@ -404,7 +430,10 @@ mod tests {
                 "events/e.md",
                 "---\nkind: event\ntitle: E\ndate: 1970\nentities: [x]\nconcepts: [y]\n---\n",
             ),
-            ("entities/x.md", "---\nkind: entity\nname: X\ntype: org\n---\n"),
+            (
+                "entities/x.md",
+                "---\nkind: entity\nname: X\ntype: org\n---\n",
+            ),
             ("concepts/y.md", "---\nkind: concept\nname: Y\n---\n"),
         ];
         let (_dir, vault) = crate::testutil::vault_with(files);
