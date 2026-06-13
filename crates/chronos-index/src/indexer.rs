@@ -2,11 +2,13 @@
 //! Only this module writes data rows; queries.rs is read-only.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::time::UNIX_EPOCH;
 
 use chronos_core::frontmatter::parse_node;
 use chronos_core::model::{EventDate, Kind, Node, Relation};
 use chronos_core::problem::{Problem, ProblemCode};
-use chronos_core::vault::Vault;
+use chronos_core::vault::{ScanEntry, Vault};
 use rusqlite::{Connection, params};
 
 /// One vault file ready for indexing.
@@ -197,6 +199,80 @@ fn meta_json(node: &Node) -> serde_json::Value {
             "aliases": en.aliases,
         }),
         Node::Claim(c) => serde_json::json!({ "status": c.status.as_str() }),
+    }
+}
+
+fn duplicate_ids(entries: &[ScanEntry]) -> HashSet<String> {
+    let mut counts: HashMap<&str, u32> = HashMap::new();
+    for e in entries {
+        *counts.entry(e.id.as_str()).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|&(_, c)| c > 1)
+        .map(|(s, _)| s.to_string())
+        .collect()
+}
+
+fn slug_dup_problem(entry: &ScanEntry) -> Problem {
+    Problem::new(
+        ProblemCode::SlugDup,
+        entry.rel_path.as_str(),
+        Some(&entry.id),
+        format!("id '{}' is used by more than one file (IDs are vault-global, §8.5)", entry.id),
+    )
+}
+
+impl crate::schema::Index {
+    /// Walk the vault, wipe data rows, reindex everything in one transaction
+    /// (SD-6.1). Budget: < 5 s at 10k nodes (§12) — criterion bench lands M1
+    /// with the synthetic vault.
+    pub fn full_build(
+        &mut self,
+        vault: &Vault,
+    ) -> Result<IndexReport, crate::schema::IndexError> {
+        let entries = vault.scan()?;
+        let vault_schema = vault.config()?.schema_version;
+        let dups = duplicate_ids(&entries);
+        let tx = self.conn.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM nodes; DELETE FROM links; DELETE FROM node_refs;
+             DELETE FROM problems; DELETE FROM node_fts;",
+        )?;
+        let mut indexed = 0;
+        for entry in &entries {
+            if dups.contains(&entry.id) {
+                insert_problem(&tx, &slug_dup_problem(entry))?;
+                continue;
+            }
+            let content = fs::read_to_string(&entry.path)?;
+            let made_node = write_file_rows(
+                &tx,
+                &FileRecord {
+                    id: &entry.id,
+                    rel_path: &entry.rel_path,
+                    mtime: entry.mtime,
+                    content: &content,
+                },
+            )?;
+            if made_node {
+                indexed += 1;
+            }
+        }
+        revalidate_cross(&tx, vault)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        tx.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES
+             ('vault_schema_version', ?1), ('last_full_build_at', ?2)",
+            params![vault_schema.to_string(), now.to_string()],
+        )?;
+        let problem_count: usize =
+            tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
+        tx.commit()?;
+        Ok(IndexReport { indexed, removed: 0, problem_count })
     }
 }
 
@@ -716,5 +792,90 @@ mod tests {
         std::fs::write(vault.root().join("assets/nope.pdf"), b"x").unwrap();
         revalidate_cross(&index.conn, &vault).unwrap();
         assert!(codes(&index).is_empty());
+    }
+
+    fn sample_files() -> Vec<(&'static str, &'static str)> {
+        vec![
+            (
+                "events/pyramid.md",
+                "---\nkind: event\ntitle: Pyramid\ndate: \"-2599\"\n---\n",
+            ),
+            (
+                "events/launch.md",
+                "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nentities: [openai]\n---\n",
+            ),
+            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
+            ("events/broken.md", "not a node"),
+        ]
+    }
+
+    #[test]
+    fn full_build_indexes_vault_and_validates() {
+        let (_dir, vault) = crate::testutil::vault_with(&sample_files());
+        let mut index = Index::open_in_memory().unwrap();
+        let report = index.full_build(&vault).unwrap();
+        assert_eq!(report.indexed, 3, "broken file parses to problems, not a node");
+        assert_eq!(report.removed, 0);
+        assert_eq!(report.problem_count, 1, "{:?}", codes(&index));
+
+        let n: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 3);
+
+        // rebuild is idempotent
+        let report2 = index.full_build(&vault).unwrap();
+        assert_eq!(report2.indexed, 3);
+        let n2: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n2, 1);
+
+        // meta keys recorded (SD-6.2)
+        let vs: String = index
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='vault_schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(vs, "1");
+        let built: String = index
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='last_full_build_at'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(built.parse::<i64>().unwrap() > 0);
+    }
+
+    #[test]
+    fn full_build_flags_slug_collisions_and_indexes_neither() {
+        let mut files = sample_files();
+        files.push(("claims/launch.md", "---\nkind: claim\nstatement: S\nstatus: open\n---\n"));
+        let (_dir, vault) = crate::testutil::vault_with(&files);
+        let mut index = Index::open_in_memory().unwrap();
+        let report = index.full_build(&vault).unwrap();
+        assert_eq!(report.indexed, 2, "both 'launch' files skipped (plan decision 2)");
+        let dup: i64 = index
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM problems WHERE code='E_SLUG_DUP'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dup, 2, "one problem per colliding file");
+        // launch's entity ref vanished with it; openai must NOT be flagged
+        let n: i64 = index
+            .conn
+            .query_row("SELECT COUNT(*) FROM nodes WHERE id='launch'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
     }
 }
