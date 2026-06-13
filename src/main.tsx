@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { events } from "./api/client";
 import { keys } from "./api/keys";
+import App from "./App";
 
 const qc = new QueryClient();
 
@@ -20,7 +21,7 @@ events.problemsUpdated.listen(() => {
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={qc}>
-      <div>Chronos loading…</div>
+      <App />
     </QueryClientProvider>
   </React.StrictMode>,
 );
