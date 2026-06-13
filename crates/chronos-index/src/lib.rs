@@ -2,9 +2,11 @@
 //! Depends on chronos-core; reads vault files, never writes them (SD-2.3).
 
 pub mod indexer;
+pub mod queries;
 pub mod schema;
 
 pub use indexer::{FileRecord, IndexReport};
+pub use queries::{Filters, NodeSummary, Page};
 pub use schema::{INDEX_SCHEMA_VERSION, Index, IndexError};
 
 #[cfg(test)]
