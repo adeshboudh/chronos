@@ -1,3 +1,20 @@
 .codeboarding/logs/
 target/
 .worktrees/
+
+# Frontend
+node_modules/
+dist/
+chronos-ui/
+
+# Tauri generated
+src-tauri/gen/
+
+# Vault data
+indian-politics/
+
+# Docs/plans
+docs/superpowers/
+
+# Misc
+README.md
