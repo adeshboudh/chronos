@@ -27,10 +27,106 @@ function groupLinks(links: ResolvedLink[]): { label: string; color: string; item
   return Object.values(groups);
 }
 
+interface RoleMeta {
+  role?: string;
+  start_sort_key?: number | null;
+  end_sort_key?: number | null;
+  ongoing?: boolean;
+}
+
+function PersonTimeline({
+  roles,
+  birthSortKey,
+  deathSortKey,
+  birthRaw,
+  deathRaw,
+}: {
+  roles: RoleMeta[];
+  birthSortKey: number | null;
+  deathSortKey: number | null;
+  birthRaw: string | null;
+  deathRaw: string | null;
+}) {
+  const todayDay = Math.floor(Date.now() / 86400000);
+  const lo = birthSortKey;
+  const hi = deathSortKey ?? todayDay;
+  if (lo == null || hi <= lo) return null;
+
+  const span = hi - lo;
+  const pct = (day: number) =>
+    Math.max(0, Math.min(100, ((day - lo) / span) * 100));
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)", fontWeight: 600, marginBottom: 10 }}>
+        Lifespan
+      </div>
+      <div style={{ position: "relative", height: 58, userSelect: "none" }}>
+        {/* Track */}
+        <div style={{ position: "absolute", left: 0, right: 0, top: 22, height: 2, background: "var(--line)", borderRadius: 1 }} />
+
+        {/* Role bands */}
+        {roles.map((r, i) => {
+          if (r.start_sort_key == null) return null;
+          const ongoing = !!r.ongoing || r.end_sort_key == null;
+          const x0 = pct(r.start_sort_key);
+          const x1 = pct(ongoing ? todayDay : r.end_sort_key!);
+          const w = Math.max(x1 - x0, 0.5);
+          return (
+            <div
+              key={`role-${i}`}
+              title={r.role}
+              style={{
+                position: "absolute",
+                left: `${x0}%`,
+                width: `${w}%`,
+                top: 12,
+                height: 20,
+                background: "var(--accent)",
+                borderRadius: 4,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                fontSize: 9,
+                fontWeight: 700,
+                color: "var(--accent-ink)",
+                opacity: 0.9,
+              }}
+            >
+              {w > 8 ? r.role : null}
+            </div>
+          );
+        })}
+
+        {/* Birth marker */}
+        <div style={{ position: "absolute", left: 0, top: 16, width: 8, height: 8, marginLeft: -4, borderRadius: "50%", background: "var(--ink-2)", opacity: 0.55 }} />
+        {/* Death marker */}
+        <div style={{ position: "absolute", right: 0, top: 15, width: 2, height: 10, marginRight: -1, background: "var(--ink-2)", opacity: deathRaw ? 0.55 : 0.25 }} />
+
+        {/* Axis labels */}
+        <div style={{ position: "absolute", left: 0, bottom: 0, fontSize: 10, fontFamily: "'JetBrains Mono', monospace", color: "var(--ink-3)", lineHeight: 1 }}>
+          {birthRaw}
+        </div>
+        <div style={{ position: "absolute", right: 0, bottom: 0, fontSize: 10, fontFamily: "'JetBrains Mono', monospace", color: "var(--ink-3)", lineHeight: 1, textAlign: "right" }}>
+          {deathRaw ?? "present"}
+        </div>
+      </div>
+
+      {roles.length === 0 && (
+        <div style={{ fontSize: 11, color: "var(--ink-3)", fontStyle: "italic", marginTop: 6 }}>
+          No roles yet — add positions in the entity editor.
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Detail() {
   const selectedId = useUi((s) => s.selectedId);
   const select = useUi((s) => s.select);
   const openEdit = useUi((s) => s.openEdit);
+  const detailWidth = useUi((s) => s.detailWidth);
   const { data: node } = useNode(selectedId);
   const del = useDelete();
 
@@ -51,8 +147,11 @@ export function Detail() {
 
   return (
     <aside style={{
-      width: 384, flexShrink: 0, borderLeft: "1px solid var(--line)",
-      background: "var(--surface)", display: "flex", flexDirection: "column", minHeight: 0, zIndex: 10,
+      position: "absolute", right: 0, top: 0, bottom: 0,
+      width: detailWidth,
+      borderLeft: "1px solid var(--line)",
+      boxShadow: "-8px 0 32px var(--shadow)",
+      background: "var(--surface)", display: "flex", flexDirection: "column", zIndex: 10,
     }}>
       {/* Header */}
       <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
@@ -80,6 +179,16 @@ export function Detail() {
         <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.01em", lineHeight: 1.25, color: "var(--ink)", marginBottom: 8 }}>
           {node.title}
         </div>
+
+        {node.kind === "entity" && fm.birth_sort_key != null && (
+          <PersonTimeline
+            roles={(fm.roles as RoleMeta[] | undefined) ?? []}
+            birthSortKey={fm.birth_sort_key as number}
+            deathSortKey={(fm.death_sort_key as number | null | undefined) ?? null}
+            birthRaw={(fm.birth_date_raw as string | null | undefined) ?? null}
+            deathRaw={(fm.death_date_raw as string | null | undefined) ?? null}
+          />
+        )}
 
         {fm.date != null && (
           <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: "var(--ink-2)", background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 7, padding: "4px 9px", marginBottom: 14 }}>

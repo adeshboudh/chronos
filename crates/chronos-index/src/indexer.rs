@@ -217,6 +217,18 @@ fn meta_json(node: &Node) -> serde_json::Value {
         Node::Entity(en) => serde_json::json!({
             "type": en.entity_type.as_str(),
             "aliases": en.aliases,
+            "birth_date_raw": en.birth_date.as_ref().map(|e| e.raw()),
+            "birth_sort_key": en.birth_date.as_ref().map(|e| e.span_start()),
+            "death_date_raw": en.death_date.as_ref().map(|e| e.raw()),
+            "death_sort_key": en.death_date.as_ref().map(|e| e.span_start()),
+            "roles": en.roles.iter().map(|r| serde_json::json!({
+                "role": r.role,
+                "start_raw": r.start.as_ref().map(|e| e.raw()),
+                "start_sort_key": r.start.as_ref().map(|e| e.span_start()),
+                "end_raw": r.end.as_ref().map(|e| e.raw()),
+                "end_sort_key": r.end.as_ref().map(|e| e.span_start()),
+                "ongoing": r.start.is_some() && r.end.is_none(),
+            })).collect::<Vec<_>>(),
         }),
         Node::Claim(c) => serde_json::json!({ "status": c.status.as_str() }),
     }
@@ -252,6 +264,7 @@ impl crate::schema::Index {
     /// with the synthetic vault.
     pub fn full_build(&mut self, vault: &Vault) -> Result<IndexReport, crate::schema::IndexError> {
         let entries = vault.scan()?;
+        tracing::info!(files = entries.len(), "full_build start");
         let vault_schema = vault.config()?.schema_version;
         let dups = duplicate_ids(&entries);
         let tx = self.conn.transaction()?;
@@ -292,11 +305,13 @@ impl crate::schema::Index {
         let problem_count: usize =
             tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
         tx.commit()?;
-        Ok(IndexReport {
-            indexed,
-            removed: 0,
-            problem_count,
-        })
+        let report = IndexReport { indexed, removed: 0, problem_count };
+        tracing::info!(
+            indexed = report.indexed,
+            problems = report.problem_count,
+            "full_build done"
+        );
+        Ok(report)
     }
 
     /// Diff (file_path, mtime) vault vs nodes table; reparse changed/new,
@@ -384,11 +399,14 @@ impl crate::schema::Index {
         let problem_count: usize =
             tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
         tx.commit()?;
-        Ok(IndexReport {
-            indexed,
-            removed,
-            problem_count,
-        })
+        let report = IndexReport { indexed, removed, problem_count };
+        tracing::info!(
+            indexed = report.indexed,
+            removed = report.removed,
+            problems = report.problem_count,
+            "incremental done"
+        );
+        Ok(report)
     }
 }
 

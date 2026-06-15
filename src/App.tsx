@@ -1,174 +1,197 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { open } from "@tauri-apps/plugin-dialog";
 import { Library } from "./views/Library";
 import { Timeline } from "./views/Timeline";
 import { Detail } from "./views/Detail";
+import { VaultPicker } from "./views/VaultPicker";
 import { ProblemsPanel } from "./components/ProblemsPanel";
 import { EditModal } from "./components/EditModal";
-import { useReindex, useProblems } from "./api/hooks";
+import { ThemeToggle } from "./components/ThemeToggle";
+import { Titlebar } from "./components/Titlebar";
+import { Sidebar } from "./components/Sidebar";
+import { StatusBar } from "./components/StatusBar";
+import { useReindex, useTimelineExtent, useVaultInfo } from "./api/hooks";
+import { commands } from "./api/client";
 import { useUi } from "./stores/ui";
-import { zoomAt } from "./timeline/viewport";
+import { zoomAt, clampDpp, clampFuture } from "./timeline/viewport";
 import type { Viewport } from "./timeline/types";
 
 export default function App() {
   const view = useUi((s) => s.view);
-  const setView = useUi((s) => s.setView);
+  const timelineMode = useUi((s) => s.timelineMode);
+  const setTimelineMode = useUi((s) => s.setTimelineMode);
   const viewport = useUi((s) => s.viewport);
   const setViewport = useUi((s) => s.setViewport);
   const theme = useUi((s) => s.theme);
-  const toggleTheme = useUi((s) => s.toggleTheme);
   const showProblems = useUi((s) => s.showProblems);
   const toggleProblems = useUi((s) => s.toggleProblems);
   const search = useUi((s) => s.search);
   const setSearch = useUi((s) => s.setSearch);
   const openCreate = useUi((s) => s.openCreate);
   const editing = useUi((s) => s.editing);
+  const timelineWidth = useUi((s) => s.timelineWidth);
+  const selectedId = useUi((s) => s.selectedId);
+  const detailWidth = useUi((s) => s.detailWidth);
+  const setDetailWidth = useUi((s) => s.setDetailWidth);
 
+  const qc = useQueryClient();
+  const { data: vaultInfo, isLoading: vaultLoading } = useVaultInfo();
+  const getExtent = useTimelineExtent();
   const reindex = useReindex();
-  const { data: problems } = useProblems();
-  const problemCount = problems?.length ?? 0;
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  const zoomIn = () => {
-    const vp: Viewport = { ...viewport, width: 1000, height: 600 };
-    const next = zoomAt(vp, 1 / 1.3, 500);
+  const zoomBy = (factor: number) => {
+    const width = timelineWidth || 1000;
+    const vp: Viewport = { ...viewport, width, height: 600 };
+    const next = zoomAt(vp, factor, width / 2);
     setViewport({ centerDay: next.centerDay, dpp: next.dpp });
   };
-  const zoomOut = () => {
-    const vp: Viewport = { ...viewport, width: 1000, height: 600 };
-    const next = zoomAt(vp, 1.3, 500);
+  const zoomIn = () => zoomBy(1 / 1.3);
+  const zoomOut = () => zoomBy(1.3);
+  const fitAll = async () => {
+    const ext = await getExtent();
+    if (!ext) return; // no dated nodes — nothing to frame
+    const width = timelineWidth || 1000;
+    const pad = (ext.max - ext.min) * 0.05 + 365.25;
+    const lo = ext.min - pad;
+    const hi = ext.max + pad;
+    const dpp = clampDpp((hi - lo) / width, width);
+    const next = clampFuture({ centerDay: (lo + hi) / 2, dpp, width, height: 600 });
     setViewport({ centerDay: next.centerDay, dpp: next.dpp });
   };
   const pxPerYear = 365.25 / viewport.dpp;
   const zoomLabel = pxPerYear >= 1 ? `${Math.round(pxPerYear)} px/yr` : `${pxPerYear.toFixed(1)} px/yr`;
 
+  const switchVault = async () => {
+    const selected = await open({ directory: true, multiple: false, title: "Switch Vault" });
+    if (!selected) return;
+    const path = typeof selected === "string" ? selected : (selected as string[])[0];
+    const result = await commands.openVault(path);
+    if (result.status === "ok") qc.invalidateQueries();
+  };
+
+  // Detail splitter drag
+  const dragRef = useRef<{ startX: number; startW: number } | null>(null);
+  const onSplitterDown = (e: React.PointerEvent) => {
+    dragRef.current = { startX: e.clientX, startW: detailWidth };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onSplitterMove = (e: React.PointerEvent) => {
+    if (!dragRef.current) return;
+    setDetailWidth(dragRef.current.startW + (dragRef.current.startX - e.clientX));
+  };
+  const onSplitterUp = (e: React.PointerEvent) => {
+    dragRef.current = null;
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  };
+
+  if (vaultLoading) {
+    return (
+      <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg)", color: "var(--ink-3)", fontSize: 14 }}>
+        Loading…
+      </div>
+    );
+  }
+
+  if (!vaultInfo) {
+    return <VaultPicker onVaultOpened={() => qc.invalidateQueries()} />;
+  }
+
   return (
     <div style={{ height: "100vh", width: "100vw", display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg)", color: "var(--ink)" }}>
-      {/* Header */}
-      <header style={{
-        height: 54, flexShrink: 0, display: "flex", alignItems: "center", gap: 18,
-        padding: "0 16px", borderBottom: "1px solid var(--line)", background: "var(--surface)", zIndex: 20,
-      }}>
-        {/* Logo + vault name */}
-        <div style={{ display: "flex", alignItems: "center", gap: 9, flexShrink: 0 }}>
-          <div style={{ width: 10, height: 10, background: "var(--accent)", transform: "rotate(45deg)", borderRadius: 2 }} />
-          <span style={{ fontWeight: 700, fontSize: 16, letterSpacing: "-0.02em" }}>Chronos</span>
-          <span style={{
-            fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "var(--ink-3)",
-            padding: "3px 8px", border: "1px solid var(--line)", borderRadius: 6, marginLeft: 2,
-          }}>
-            my-vault
-          </span>
-        </div>
+      <Titlebar vaultName={vaultInfo.name} />
 
-        {/* View switcher */}
-        <div style={{ display: "flex", background: "var(--surface-2)", borderRadius: 8, padding: 3, gap: 2, flexShrink: 0 }}>
-          {(["timeline", "library"] as const).map((v) => (
-            <button
-              key={v}
-              onClick={() => setView(v)}
-              style={{
-                height: 28, padding: "0 14px", border: "none", borderRadius: 6, cursor: "pointer",
-                background: view === v ? "var(--surface)" : "transparent",
-                color: view === v ? "var(--ink)" : "var(--ink-2)",
-                fontWeight: view === v ? 700 : 500, fontSize: 13, fontFamily: "inherit",
-              }}
-            >
-              {v.charAt(0).toUpperCase() + v.slice(1)}
-            </button>
-          ))}
-        </div>
-
-        {/* Search */}
-        <div style={{ flex: 1, maxWidth: 440, position: "relative", display: "flex", alignItems: "center" }}>
-          <span style={{ position: "absolute", left: 12, fontSize: 14, color: "var(--ink-3)", pointerEvents: "none" }}>⌕</span>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search nodes, claims, sources…"
-            style={{
-              width: "100%", height: 36, padding: "0 12px 0 32px", border: "1px solid var(--line)",
-              borderRadius: 9, background: "var(--bg)", color: "var(--ink)", fontSize: 13, outline: "none", fontFamily: "inherit",
-            }}
-          />
-        </div>
-
-        <div style={{ flex: 1 }} />
-
-        {/* Zoom controls (timeline only) */}
-        {view === "timeline" && (
-          <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
-            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "var(--ink-3)", marginRight: 4 }}>{zoomLabel}</span>
-            {[{ label: "–", action: zoomOut }, { label: "Fit", action: () => {} }, { label: "+", action: zoomIn }].map(({ label, action }) => (
-              <button key={label} onClick={action} style={iconBtnStyle}>{label}</button>
-            ))}
-          </div>
-        )}
-
-        {/* Problems button */}
-        <button
-          onClick={toggleProblems}
-          style={{ ...iconBtnStyle, gap: 8, color: "var(--ink-2)", fontSize: 13 }}
-        >
-          ▲ Problems
-          {problemCount > 0 && (
-            <span style={{
-              fontFamily: "'JetBrains Mono', monospace", fontSize: 11,
-              background: "var(--c-claim)", color: "#fff", borderRadius: 9, padding: "1px 7px", fontWeight: 600,
-            }}>
-              {problemCount}
-            </span>
-          )}
-        </button>
-
-        {/* New node */}
-        <button
-          onClick={() => openCreate("event")}
-          style={{
-            height: 34, padding: "0 14px", border: "none", borderRadius: 9,
-            background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600, fontSize: 13, cursor: "pointer",
-          }}
-        >
-          + New node
-        </button>
-
-        {/* Theme toggle */}
-        <button onClick={toggleTheme} style={iconBtnStyle}>
-          {theme === "light" ? "☽" : "☀"}
-        </button>
-
-        {/* Reindex (dev convenience) */}
-        <button
-          onClick={() => reindex.mutate()}
-          disabled={reindex.isPending}
-          style={{ ...iconBtnStyle, fontSize: 11, color: "var(--ink-3)" }}
-        >
-          {reindex.isPending ? "…" : "⟳"}
-        </button>
-      </header>
-
-      {/* Workspace */}
+      {/* Body: sidebar + workspace */}
       <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-        <main style={{ flex: 1, position: "relative", minWidth: 0, background: "var(--bg)" }}>
-          {view === "timeline" ? <Timeline /> : <Library />}
+        <Sidebar onSwitchVault={switchVault} />
+
+        <main style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+          {/* Toolbar */}
+          <div style={{
+            height: 42, flexShrink: 0, display: "flex", alignItems: "center", gap: 10,
+            padding: "0 12px", borderBottom: "1px solid var(--line)", background: "var(--surface)",
+          }}>
+            {/* Search */}
+            <div style={{ flex: 1, maxWidth: 420, position: "relative", display: "flex", alignItems: "center" }}>
+              <span style={{ position: "absolute", left: 10, fontSize: 13, color: "var(--ink-3)", pointerEvents: "none" }}>⌕</span>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search nodes…"
+                style={{
+                  width: "100%", height: 28, padding: "0 10px 0 28px", border: "1px solid var(--line)",
+                  borderRadius: 6, background: "var(--bg)", color: "var(--ink)", fontSize: 12.5, outline: "none", fontFamily: "inherit",
+                }}
+              />
+            </div>
+
+            <div style={{ flex: 1 }} />
+
+            {view === "timeline" && (
+              <div style={{ display: "flex", background: "var(--surface-2)", borderRadius: 6, padding: 2, gap: 2 }}>
+                {(["stream", "tracks"] as const).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setTimelineMode(m)}
+                    style={{
+                      height: 24, padding: "0 11px", border: "none", borderRadius: 5, cursor: "pointer",
+                      background: timelineMode === m ? "var(--surface)" : "transparent",
+                      color: timelineMode === m ? "var(--ink)" : "var(--ink-2)",
+                      fontWeight: timelineMode === m ? 700 : 500, fontSize: 12, fontFamily: "inherit",
+                    }}
+                  >
+                    {m.charAt(0).toUpperCase() + m.slice(1)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {view === "timeline" && (
+              <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10.5, color: "var(--ink-3)", marginRight: 2 }}>{zoomLabel}</span>
+                {[{ label: "–", action: zoomOut }, { label: "Fit", action: fitAll }, { label: "+", action: zoomIn }].map(({ label, action }) => (
+                  <button key={label} onClick={action} style={toolBtn}>{label}</button>
+                ))}
+              </div>
+            )}
+
+            <button onClick={() => openCreate("event")} style={{
+              height: 28, padding: "0 12px", border: "none", borderRadius: 6,
+              background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
+            }}>
+              + New
+            </button>
+
+            <ThemeToggle />
+
+            <button onClick={() => reindex.mutate()} disabled={reindex.isPending} style={{ ...toolBtn, color: "var(--ink-3)" }}>
+              {reindex.isPending ? "…" : "⟳"}
+            </button>
+          </div>
+
+          {/* Content — Detail floats as an overlay so it never squeezes the canvas */}
+          <div style={{ flex: 1, position: "relative", minHeight: 0, minWidth: 0, background: "var(--bg)" }}>
+            {view === "timeline" ? <Timeline /> : <Library />}
+            <Detail />
+          </div>
         </main>
-        <Detail />
       </div>
 
-      {/* Problems panel */}
-      {showProblems && <ProblemsPanel onClose={toggleProblems} />}
+      <StatusBar vaultPath={vaultInfo.path} zoomLabel={zoomLabel} />
 
-      {/* Edit modal */}
+      {showProblems && <ProblemsPanel onClose={toggleProblems} />}
       {editing && <EditModal />}
     </div>
   );
 }
 
-const iconBtnStyle: React.CSSProperties = {
-  height: 34, minWidth: 34, padding: "0 10px", border: "1px solid var(--line)",
-  borderRadius: 9, background: "var(--surface)", color: "var(--ink)", fontSize: 15,
+const toolBtn: React.CSSProperties = {
+  height: 28, minWidth: 28, padding: "0 8px", border: "1px solid var(--line)",
+  borderRadius: 6, background: "var(--surface)", color: "var(--ink)", fontSize: 13,
   cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center",
-  gap: 6, fontFamily: "inherit",
+  gap: 5, fontFamily: "inherit",
 };

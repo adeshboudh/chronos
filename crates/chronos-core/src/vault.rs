@@ -137,6 +137,7 @@ impl Vault {
         let dir = self.root.join(node.kind().dir());
         fs::create_dir_all(&dir)?;
         let target = dir.join(format!("{}.md", node.id()));
+        tracing::debug!(id = node.id(), kind = node.kind().as_str(), path = %target.display(), "write_node");
         let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
         tmp.write_all(serialize_node(node).as_bytes())?;
         tmp.flush()?;
@@ -145,6 +146,7 @@ impl Vault {
     }
 
     pub fn delete_node(&self, kind: Kind, id: &str) -> io::Result<()> {
+        tracing::debug!(id, kind = kind.as_str(), "delete_node");
         fs::remove_file(self.root.join(kind.dir()).join(format!("{id}.md")))
     }
 
@@ -168,6 +170,7 @@ impl Vault {
             n += 1;
         }
         fs::copy(src, assets.join(&candidate))?;
+        tracing::debug!(src = %src.display(), dest = %candidate, "attach_asset");
         Ok(format!("assets/{candidate}"))
     }
 }

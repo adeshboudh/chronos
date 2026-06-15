@@ -3,7 +3,7 @@ import { lanePack } from "./lanePack";
 import type { TimelineMark, Viewport } from "./types";
 
 const span = (id: string, s: number, e: number, ongoing = false): TimelineMark =>
-  ({ id, kind: "event", title: id, sort_key: s, sort_key_end: e, ongoing, precision: "year", circa: false });
+  ({ id, kind: "event", title: id, sort_key: s, sort_key_end: e, ongoing, precision: "year", circa: false, entities: [] });
 
 const vp: Viewport = { centerDay: 0, dpp: 10, width: 1000, height: 400 };
 

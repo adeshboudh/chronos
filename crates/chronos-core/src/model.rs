@@ -266,9 +266,19 @@ impl<'de> Deserialize<'de> for EventDate {
 
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
+                        // YAML frontmatter keys (file parsing)
                         "date" => date = Some(map.next_value()?),
                         "start_date" => start_date = Some(map.next_value()?),
                         "end_date" => end_date = Some(map.next_value()?),
+                        // Specta-generated tagged-union keys (Tauri IPC / frontend)
+                        "Point" => date = Some(map.next_value()?),
+                        "Range" => {
+                            #[derive(serde::Deserialize)]
+                            struct RangeBody { start: String, end: Option<String> }
+                            let body: RangeBody = map.next_value()?;
+                            start_date = Some(body.start);
+                            end_date = body.end;
+                        }
                         _ => { let _: serde::de::IgnoredAny = map.next_value()?; }
                     }
                 }
@@ -348,12 +358,25 @@ pub struct Document {
     pub extra: Extras,
 }
 
+/// A role / position period held by an entity (e.g. "Prime Minister" 1947–1964).
+/// Stored inline on the entity so its lifespan clip can render role bands without
+/// separate Event nodes. `end = None` = ongoing.
+#[derive(Debug, Clone, PartialEq, specta::Type)]
+pub struct RolePeriod {
+    pub role: String,
+    pub start: Option<Edtf>,
+    pub end: Option<Edtf>,
+}
+
 #[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Entity {
     pub id: String,
     pub name: String,
     pub aliases: Vec<String>,
     pub entity_type: EntityType,
+    pub birth_date: Option<Edtf>,
+    pub death_date: Option<Edtf>,
+    pub roles: Vec<RolePeriod>,
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
@@ -503,6 +526,14 @@ pub struct DraftDocument {
     pub extra: Extras,
 }
 
+/// Form-shaped role period: raw EDTF strings (parsed in `into_node`).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct RolePeriodDraft {
+    pub role: String,
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct DraftEntity {
     pub id: Option<Slug>,
@@ -512,6 +543,10 @@ pub struct DraftEntity {
     /// Defaults to `EntityType::Person` in `into_node()` when `None`, because
     /// `Entity::entity_type` is required (non-`Option`).
     pub entity_type: Option<EntityType>,
+    pub birth_date: Option<String>,
+    pub death_date: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<RolePeriodDraft>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -631,6 +666,17 @@ impl Draft {
                 name: d.name,
                 aliases: d.aliases,
                 entity_type: d.entity_type.unwrap_or(EntityType::Person),
+                birth_date: d.birth_date.as_deref().and_then(|s| Edtf::parse(s).ok()),
+                death_date: d.death_date.as_deref().and_then(|s| Edtf::parse(s).ok()),
+                roles: d
+                    .roles
+                    .into_iter()
+                    .map(|r| RolePeriod {
+                        role: r.role,
+                        start: r.start.as_deref().and_then(|s| Edtf::parse(s).ok()),
+                        end: r.end.as_deref().and_then(|s| Edtf::parse(s).ok()),
+                    })
+                    .collect(),
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
@@ -725,6 +771,27 @@ mod tests {
             assert_eq!(Relation::from_str(s), Some(r));
         }
         assert_eq!(Relation::from_str("caused_by"), None);
+    }
+
+    #[test]
+    fn event_date_deserializes_ipc_tagged_union() {
+        // { "Point": "1962" } — format sent by the frontend (specta-generated types)
+        let point: EventDate = serde_json::from_str(r#"{"Point":"1962"}"#).unwrap();
+        assert!(matches!(point, EventDate::Point(_)));
+
+        // { "Range": { "start": "1939", "end": "1945" } }
+        let range: EventDate =
+            serde_json::from_str(r#"{"Range":{"start":"1939","end":"1945"}}"#).unwrap();
+        assert!(matches!(range, EventDate::Range { end: Some(_), .. }));
+
+        // { "Range": { "start": "2022-02-24", "end": null } } — ongoing
+        let ongoing: EventDate =
+            serde_json::from_str(r#"{"Range":{"start":"2022-02-24","end":null}}"#).unwrap();
+        assert!(matches!(ongoing, EventDate::Range { end: None, .. }));
+
+        // YAML-style keys still work
+        let yaml_point: EventDate = serde_json::from_str(r#"{"date":"1962"}"#).unwrap();
+        assert!(matches!(yaml_point, EventDate::Point(_)));
     }
 
     #[test]
@@ -831,6 +898,9 @@ mod tests {
             name: "Julius Caesar".into(),
             entity_type: None,
             aliases: vec![],
+            birth_date: None,
+            death_date: None,
+            roles: vec![],
             tags: vec![],
             links: vec![],
             body: String::new(),

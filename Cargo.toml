@@ -10,3 +10,4 @@ thiserror = "2"
 deunicode = "1"
 specta = { version = "=2.0.0-rc.22", features = ["derive", "serde", "serde_json"] }
 criterion = { version = "0.5", features = ["html_reports"] }
+tracing = "0.1"

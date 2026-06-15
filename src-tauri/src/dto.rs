@@ -12,6 +12,10 @@ pub struct NodeDetail {
     pub body: String,
     /// Node fields serialized as JSON (for form hydration).
     pub frontmatter: serde_json::Value,
+    /// Tags array (separate from meta for easy form hydration).
+    pub tags: Vec<String>,
+    /// Raw date string: point = EDTF string, range = "start/end" or "start/.." (for events only).
+    pub date_raw: Option<String>,
     pub entities: Vec<String>,
     pub concepts: Vec<String>,
     pub outbound: Vec<ResolvedLink>,
@@ -52,8 +56,9 @@ pub fn assemble(vault: &Vault, index: &Index, id: &str) -> Result<Option<NodeDet
         kind: record.summary.kind,
         title: record.summary.title,
         body,
-        // summary.meta holds extra frontmatter fields as JSON (for form hydration).
         frontmatter: record.summary.meta,
+        tags: record.summary.tags,
+        date_raw: record.summary.date_raw,
         entities: record.entities,
         concepts: record.concepts,
         outbound: record.outbound,

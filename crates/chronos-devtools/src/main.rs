@@ -1,4 +1,5 @@
 use chronos_devtools::generator::{generate, GenConfig, GenPlan};
+use chronos_devtools::india::india_nodes;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,12 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Generate the India-politics sample vault.
+    GenIndia {
+        /// Output vault directory (created if missing).
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 fn main() {
@@ -44,6 +51,12 @@ fn main() {
                 plan.problem_files.len(),
                 out.display()
             );
+        }
+        Cmd::GenIndia { out } => {
+            let nodes = india_nodes();
+            let plan = GenPlan { nodes, problem_files: vec![] };
+            write_vault(&out, &plan);
+            println!("wrote {} nodes to {}", plan.nodes.len(), out.display());
         }
     }
 }

@@ -11,6 +11,7 @@ pub enum ApiError {
     NotFound { id: String },
     #[allow(dead_code)] // reserved for rename_node (M1)
     SlugConflict { id: String },
+    NoVault,
     Io { message: String },
     Index { message: String },
 }
@@ -23,6 +24,7 @@ impl std::fmt::Display for ApiError {
             }
             ApiError::NotFound { id } => write!(f, "node '{id}' not found"),
             ApiError::SlugConflict { id } => write!(f, "slug '{id}' already exists"),
+            ApiError::NoVault => write!(f, "no vault is open"),
             ApiError::Io { message } => write!(f, "io error: {message}"),
             ApiError::Index { message } => write!(f, "index error: {message}"),
         }

@@ -15,7 +15,9 @@ const SORT_OPTIONS = [
 type SortKey = "date" | "title";
 
 export function Library() {
-  const [kind, setKind] = useState<Kind | undefined>(undefined);
+  const kind = useUi((s) => s.libraryKind) ?? undefined;
+  const setLibraryKind = useUi((s) => s.setLibraryKind);
+  const setKind = (k: Kind | undefined) => setLibraryKind(k ?? null);
   const [sort, setSort] = useState<SortKey>("date");
   const { data: allData } = useListNodes(undefined);
   const { data: filteredData, isLoading, error } = useListNodes(kind);

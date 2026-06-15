@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useUi } from "../stores/ui";
-import { useUpsert, useListNodes } from "../api/hooks";
+import { useUpsert, useListNodes, useNode } from "../api/hooks";
 import { NodeGlyph } from "./NodeGlyph";
+import { DatePicker } from "./DatePicker";
 import type { Draft, EntityType, ClaimStatus, Relation } from "../bindings";
 
 const KINDS = ["event", "document", "entity", "concept", "claim"] as const;
@@ -27,15 +28,83 @@ export function EditModal() {
 
   const [kind, setKind] = useState<Kind>((editing?.kind as Kind) ?? "event");
   const [title, setTitle] = useState("");
+  const [dateMode, setDateMode] = useState<"point" | "range">("point");
   const [dateRaw, setDateRaw] = useState("");
+  const [dateStart, setDateStart] = useState("");
+  const [dateEnd, setDateEnd] = useState("");
   const [url, setUrl] = useState("");
   const [entityType, setEntityType] = useState<EntityType>("person");
   const [claimStatus, setClaimStatus] = useState<ClaimStatus>("open");
   const [tags, setTags] = useState("");
   const [body, setBody] = useState("");
+  const [entityIdList, setEntityIdList] = useState<string[]>([]);
+  const [entityQuery, setEntityQuery] = useState("");
+  const [birthDate, setBirthDate] = useState("");
+  const [deathDate, setDeathDate] = useState("");
+  const [roleList, setRoleList] = useState<Array<{ role: string; start: string; end: string }>>([]);
   const [links, setLinks] = useState<Array<{ to: string; relation: Relation }>>([]);
   const [linkRelation, setLinkRelation] = useState<Relation>("causes");
   const [linkQuery, setLinkQuery] = useState("");
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const hydrated = useRef(false);
+  const { data: existingNode } = useNode(editing?.editingId ?? null);
+
+  // Hydrate form from existing node when editing
+  useEffect(() => {
+    if (!existingNode || hydrated.current) return;
+    hydrated.current = true;
+
+    setKind(existingNode.kind as Kind);
+    setTitle(existingNode.title);
+    setBody(existingNode.body);
+    setTags(existingNode.tags.join(", "));
+
+    const fm = existingNode.frontmatter as Record<string, unknown>;
+
+    if (existingNode.kind === "event") {
+      setEntityIdList(existingNode.entities);
+    }
+    if (existingNode.kind === "event" && existingNode.date_raw) {
+      const raw = existingNode.date_raw;
+      if (raw.includes("/")) {
+        const [start, end] = raw.split("/");
+        setDateMode("range");
+        setDateStart(start);
+        setDateEnd(end === ".." ? "" : end);
+      } else {
+        setDateMode("point");
+        setDateRaw(raw);
+      }
+    }
+    if (existingNode.kind === "document") {
+      setUrl((fm.url as string) ?? "");
+      setDateRaw((fm.published_raw as string) ?? "");
+    }
+    if (existingNode.kind === "entity") {
+      setEntityType((fm.type as EntityType) ?? "person");
+      setBirthDate((fm.birth_date_raw as string) ?? "");
+      setDeathDate((fm.death_date_raw as string) ?? "");
+      const rawRoles = (fm.roles as Array<Record<string, unknown>> | undefined) ?? [];
+      setRoleList(
+        rawRoles.map((r) => ({
+          role: (r.role as string) ?? "",
+          start: (r.start_raw as string) ?? "",
+          end: (r.end_raw as string) ?? "",
+        })),
+      );
+    }
+    if (existingNode.kind === "claim") {
+      setClaimStatus((fm.status as ClaimStatus) ?? "open");
+    }
+
+    setLinks(
+      existingNode.outbound.map((l) => ({
+        to: l.other_id,
+        relation: l.relation as Relation,
+      }))
+    );
+  }, [existingNode]);
 
   const { data: listData } = useListNodes(undefined);
   const suggestions = linkQuery.trim()
@@ -44,20 +113,42 @@ export function EditModal() {
         .slice(0, 6)
     : [];
 
+  const { data: entityData } = useListNodes("entity");
+  const entitySuggestions = entityQuery.trim()
+    ? (entityData?.items ?? [])
+        .filter(
+          (n) =>
+            !entityIdList.includes(n.id) &&
+            (n.title.toLowerCase().includes(entityQuery.toLowerCase()) ||
+              n.id.toLowerCase().includes(entityQuery.toLowerCase())),
+        )
+        .slice(0, 6)
+    : [];
+  const entityTitle = (id: string) =>
+    (entityData?.items ?? []).find((n) => n.id === id)?.title ?? id;
+
   const save = () => {
-    const tagArr = tags
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    setSaveError(null);
+    if (!title.trim()) { setSaveError("Title is required."); return; }
+    if (kind === "event") {
+      if (dateMode === "point" && !dateRaw.trim()) { setSaveError("Date is required for events."); return; }
+      if (dateMode === "range" && !dateStart.trim()) { setSaveError("Start date is required for range events."); return; }
+    }
+
+    const tagArr = tags.split(",").map((t) => t.trim()).filter(Boolean);
     const wireLinks = links.map((l) => ({ to: l.to, relation: l.relation, sources: [] }));
 
     let draft: Draft;
     if (kind === "event") {
+      const date = dateMode === "range"
+        ? { Range: { start: dateStart.trim(), end: dateEnd.trim() || null } }
+        : { Point: dateRaw.trim() };
       draft = {
         kind: "event",
         id: editing?.editingId ?? null,
         title,
-        date: { Point: dateRaw },
+        date,
+        entities: entityIdList,
         tags: tagArr,
         links: wireLinks,
         body,
@@ -68,6 +159,7 @@ export function EditModal() {
         id: editing?.editingId ?? null,
         title,
         url: url || null,
+        published_date: dateRaw.trim() || null,
         tags: tagArr,
         links: wireLinks,
         body,
@@ -78,6 +170,15 @@ export function EditModal() {
         id: editing?.editingId ?? null,
         name: title,
         entity_type: entityType,
+        birth_date: birthDate.trim() || null,
+        death_date: deathDate.trim() || null,
+        roles: roleList
+          .filter((r) => r.role.trim())
+          .map((r) => ({
+            role: r.role.trim(),
+            start: r.start.trim() || null,
+            end: r.end.trim() || null,
+          })),
         tags: tagArr,
         links: wireLinks,
         body,
@@ -109,6 +210,12 @@ export function EditModal() {
         onSuccess: (detail) => {
           select(detail.id);
           closeEditing();
+        },
+        onError: (err) => {
+          const msg = typeof err === "object" && err !== null && "message" in err
+            ? String((err as { message: string }).message)
+            : JSON.stringify(err);
+          setSaveError(msg);
         },
       },
     );
@@ -170,7 +277,7 @@ export function EditModal() {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        zIndex: 60,
+        zIndex: 100,
         padding: 24,
       }}
     >
@@ -234,18 +341,27 @@ export function EditModal() {
             gap: 18,
           }}
         >
-          {/* Kind selector */}
-          <div>
-            <label style={labelStyle}>Node kind</label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {KINDS.map((k) => (
-                <button key={k} onClick={() => setKind(k)} style={optBtn(kind === k, `var(--c-${k})`)}>
-                  <NodeGlyph kind={k} size={9} />
-                  {KIND_LABELS[k]}
-                </button>
-              ))}
+          {/* Kind selector — new nodes only; editing locks kind to prevent silent file corruption */}
+          {editing?.editingId ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <NodeGlyph kind={kind} size={11} />
+              <span style={{ fontSize: 13, fontWeight: 600, color: `var(--c-${kind})` }}>
+                {KIND_LABELS[kind]}
+              </span>
             </div>
-          </div>
+          ) : (
+            <div>
+              <label style={labelStyle}>Node kind</label>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {KINDS.map((k) => (
+                  <button key={k} onClick={() => setKind(k)} style={optBtn(kind === k, `var(--c-${k})`)}>
+                    <NodeGlyph kind={k} size={9} />
+                    {KIND_LABELS[k]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Title / Statement */}
           <div>
@@ -262,15 +378,120 @@ export function EditModal() {
             />
           </div>
 
-          {/* Date — event, document, concept, claim */}
-          {kind !== "entity" && (
+          {/* Date — event gets Point/Range toggle; document gets published date */}
+          {kind === "event" && (
             <div>
               <label style={labelStyle}>Date</label>
-              <input
+              <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+                {(["point", "range"] as const).map((m) => (
+                  <button key={m} onClick={() => setDateMode(m)} style={optBtn(dateMode === m)}>
+                    {m === "point" ? "Point" : "Range"}
+                  </button>
+                ))}
+              </div>
+              {dateMode === "point" ? (
+                <DatePicker
+                  value={dateRaw}
+                  onChange={setDateRaw}
+                  placeholder="Pick a date…"
+                  inputStyle={inputStyle}
+                />
+              ) : (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <DatePicker
+                    value={dateStart}
+                    onChange={setDateStart}
+                    placeholder="Start date…"
+                    inputStyle={inputStyle}
+                  />
+                  <DatePicker
+                    value={dateEnd}
+                    onChange={setDateEnd}
+                    placeholder="End date (optional)…"
+                    inputStyle={inputStyle}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+          {/* Entities — event only: which persons/orgs this event belongs to */}
+          {kind === "event" && (
+            <div>
+              <label style={labelStyle}>
+                Entities{" "}
+                <span style={{ textTransform: "none", letterSpacing: 0, color: "var(--ink-3)", fontWeight: 400 }}>
+                  · who this event belongs to
+                </span>
+              </label>
+              {entityIdList.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                  {entityIdList.map((id) => (
+                    <span
+                      key={id}
+                      style={{
+                        display: "inline-flex", alignItems: "center", gap: 6, height: 26,
+                        padding: "0 6px 0 10px", borderRadius: 7, fontSize: 12, fontWeight: 600,
+                        background: "var(--c-entity-bg)", border: "1px solid var(--c-entity)", color: "var(--ink)",
+                      }}
+                    >
+                      {entityTitle(id)}
+                      <button
+                        onClick={() => setEntityIdList(entityIdList.filter((x) => x !== id))}
+                        style={{
+                          width: 16, height: 16, border: "none", borderRadius: 4, cursor: "pointer",
+                          background: "transparent", color: "var(--ink-3)", fontSize: 12, lineHeight: 1,
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ position: "relative" }}>
+                <input
+                  value={entityQuery}
+                  onChange={(e) => setEntityQuery(e.target.value)}
+                  placeholder="Search entities to link…"
+                  style={inputStyle}
+                />
+                {entitySuggestions.length > 0 && (
+                  <div
+                    style={{
+                      position: "absolute", top: 44, left: 0, right: 0, zIndex: 5,
+                      background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 9,
+                      boxShadow: "0 8px 24px var(--shadow)", overflow: "hidden",
+                    }}
+                  >
+                    {entitySuggestions.map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => { setEntityIdList([...entityIdList, n.id]); setEntityQuery(""); }}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 8, padding: "8px 11px",
+                          cursor: "pointer", fontSize: 13, color: "var(--ink)",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        <NodeGlyph kind="entity" size={9} />
+                        <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.title}</span>
+                        <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--ink-3)" }}>{n.id}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {kind === "document" && (
+            <div>
+              <label style={labelStyle}>Published date</label>
+              <DatePicker
                 value={dateRaw}
-                onChange={(e) => setDateRaw(e.target.value)}
-                placeholder="1962-10-22 or 1962 or ~1960 or 44 BC"
-                style={inputStyle}
+                onChange={setDateRaw}
+                placeholder="Pick publication date…"
+                inputStyle={inputStyle}
               />
             </div>
           )}
@@ -298,6 +519,88 @@ export function EditModal() {
                     {t.charAt(0).toUpperCase() + t.slice(1)}
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+          {/* Birth / Death dates — person entities */}
+          {kind === "entity" && entityType === "person" && (
+            <div style={{ display: "flex", gap: 12 }}>
+              <div style={{ flex: 1 }}>
+                <label style={labelStyle}>Birth date</label>
+                <DatePicker
+                  value={birthDate}
+                  onChange={setBirthDate}
+                  placeholder="Birth date…"
+                  inputStyle={inputStyle}
+                />
+              </div>
+              <div style={{ flex: 1 }}>
+                <label style={labelStyle}>Death date</label>
+                <DatePicker
+                  value={deathDate}
+                  onChange={setDeathDate}
+                  placeholder="Death date (if applicable)…"
+                  inputStyle={inputStyle}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Roles / positions — entity. Render as bands inside the entity clip. */}
+          {kind === "entity" && (
+            <div>
+              <label style={labelStyle}>
+                Roles / positions{" "}
+                <span style={{ textTransform: "none", letterSpacing: 0, color: "var(--ink-3)", fontWeight: 400 }}>
+                  · periods shown inside the lifespan clip
+                </span>
+              </label>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {roleList.map((r, i) => (
+                  <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input
+                      value={r.role}
+                      onChange={(e) => setRoleList(roleList.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))}
+                      placeholder="Role, e.g. Prime Minister"
+                      style={{ ...inputStyle, flex: 1.4 }}
+                    />
+                    <div style={{ flex: 1 }}>
+                      <DatePicker
+                        value={r.start}
+                        onChange={(v) => setRoleList(roleList.map((x, j) => (j === i ? { ...x, start: v } : x)))}
+                        placeholder="Start…"
+                        inputStyle={inputStyle}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <DatePicker
+                        value={r.end}
+                        onChange={(v) => setRoleList(roleList.map((x, j) => (j === i ? { ...x, end: v } : x)))}
+                        placeholder="End (blank = ongoing)…"
+                        inputStyle={inputStyle}
+                      />
+                    </div>
+                    <button
+                      onClick={() => setRoleList(roleList.filter((_, j) => j !== i))}
+                      style={{
+                        width: 34, height: 40, flexShrink: 0, border: "1px solid var(--line)", borderRadius: 9,
+                        background: "var(--surface)", color: "var(--ink-3)", cursor: "pointer", fontSize: 13,
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <button
+                  onClick={() => setRoleList([...roleList, { role: "", start: "", end: "" }])}
+                  style={{
+                    alignSelf: "flex-start", height: 32, padding: "0 12px", border: "1px dashed var(--line)",
+                    borderRadius: 8, background: "transparent", color: "var(--ink-2)", cursor: "pointer",
+                    fontSize: 12, fontWeight: 600, fontFamily: "inherit",
+                  }}
+                >
+                  + Add role
+                </button>
               </div>
             </div>
           )}
@@ -490,12 +793,25 @@ export function EditModal() {
           style={{
             flexShrink: 0,
             display: "flex",
-            justifyContent: "flex-end",
-            gap: 10,
+            flexDirection: "column",
+            gap: 8,
             padding: "14px 20px",
             borderTop: "1px solid var(--line)",
           }}
         >
+          {saveError && (
+            <div style={{
+              fontSize: 12,
+              color: "var(--c-claim)",
+              background: "var(--c-claim-bg)",
+              border: "1px solid var(--c-claim)",
+              borderRadius: 8,
+              padding: "7px 12px",
+            }}>
+              {saveError}
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
           <button
             onClick={closeEditing}
             style={{
@@ -531,6 +847,7 @@ export function EditModal() {
           >
             {upsert.isPending ? "Saving…" : "Save node"}
           </button>
+          </div>
         </div>
       </div>
     </div>

@@ -21,10 +21,17 @@ describe("buildTicks", () => {
     for (const s of steps) expect(s).toBe(1);
   });
 
-  it("uses 100-year steps when zoomed out (dpp=36500, ≈ 1px per 100yr)", () => {
-    const ticks = buildTicks(vp(0, 365.25 * 100, 1400));
-    const steps = ticks.slice(1).map((t, i) => t.year - ticks[i].year);
+  it("primary ticks step by 100 years at ~1px/yr zoom", () => {
+    // dpp=365.25 → 1 px/yr → 100-yr primary (50-yr sub-ticks fade in faded).
+    const primary = buildTicks(vp(0, 365.25, 1400)).filter((t) => t.opacity === 1);
+    const steps = primary.slice(1).map((t, i) => t.year - primary[i].year);
     for (const s of steps) expect(s).toBe(100);
+  });
+
+  it("sub-ticks carry partial opacity, primaries full", () => {
+    const ticks = buildTicks(vp(0, 365.25, 1400));
+    expect(ticks.some((t) => t.opacity === 1)).toBe(true);
+    expect(ticks.some((t) => t.opacity > 0 && t.opacity < 1)).toBe(true);
   });
 
   it("labels BCE years correctly (year -1 = 2 BC)", () => {

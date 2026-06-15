@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
 use crate::error::ApiError;
-use crate::state::VaultHandle;
+use crate::state::{AppState, VaultHandle, VaultInfo};
 
 // ── inner fns (testable) ─────────────────────────────────────────────────────
 
@@ -35,9 +35,17 @@ pub fn list_problems_impl(h: &VaultHandle) -> Result<Vec<Problem>, ApiError> {
 }
 
 pub fn reindex_impl(h: &VaultHandle, full: bool) -> Result<IndexReport, ApiError> {
+    tracing::info!(full, "reindex requested");
     let vault = h.vault.lock().unwrap();
     let mut index = h.index.lock().unwrap();
-    Ok(if full { index.full_build(&vault)? } else { index.incremental(&vault)? })
+    let report = if full { index.full_build(&vault)? } else { index.incremental(&vault)? };
+    tracing::info!(
+        indexed = report.indexed,
+        removed = report.removed,
+        problems = report.problem_count,
+        "reindex done"
+    );
+    Ok(report)
 }
 
 /// Default safety cap on marks returned for one window (SD-8.3 — raw mode
@@ -66,6 +74,7 @@ pub fn upsert_node_impl(
     dry_run: bool,
     emit: Option<&tauri::AppHandle>,
 ) -> Result<NodeDetail, ApiError> {
+    tracing::info!(kind = draft.kind().as_str(), dry_run, "upsert_node");
     // 1. Resolve id
     let id = match draft.existing_id() {
         Some(id) => id.to_string(),
@@ -93,6 +102,8 @@ pub fn upsert_node_impl(
             title: node.title().into(),
             body: node.body().into(),
             frontmatter: serde_json::Value::Null,
+            tags: vec![],
+            date_raw: None,
             entities: vec![],
             concepts: vec![],
             outbound: vec![],
@@ -101,6 +112,7 @@ pub fn upsert_node_impl(
         });
     }
     if blocking {
+        tracing::warn!(id, problems = problems.len(), "upsert blocked by validation errors");
         return Err(ApiError::Validation { problems });
     }
 
@@ -122,6 +134,7 @@ pub fn upsert_node_impl(
         assemble(&vault, &index, &id)?.ok_or_else(|| ApiError::NotFound { id: id.clone() })?
     };
 
+    tracing::info!(id, "upsert_node ok");
     if let Some(app) = emit {
         crate::events::emit_changed(app, vec![id], vec![]);
         crate::events::emit_problems(app, h);
@@ -134,6 +147,7 @@ pub fn delete_node_impl(
     id: String,
     emit: Option<&tauri::AppHandle>,
 ) -> Result<DeleteReport, ApiError> {
+    tracing::info!(id, "delete_node");
     // Find kind from index
     let record = {
         let index = h.index.lock().unwrap();
@@ -153,6 +167,7 @@ pub fn delete_node_impl(
         index.incremental(&vault)?;
     }
 
+    tracing::info!(id, dangling = now_dangling.len(), "delete_node ok");
     if let Some(app) = emit {
         crate::events::emit_changed(app, vec![], vec![id.clone()]);
         crate::events::emit_problems(app, h);
@@ -191,75 +206,95 @@ pub fn attach_file_impl(
 
 #[tauri::command]
 #[specta::specta]
+pub fn get_vault_info(state: State<'_, AppState>) -> Option<VaultInfo> {
+    state.vault_info()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_vault(state: State<'_, AppState>, path: String) -> Result<VaultInfo, ApiError> {
+    state.open_vault(std::path::PathBuf::from(path))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn list_nodes(
-    state: State<'_, VaultHandle>,
+    state: State<'_, AppState>,
     kind: Option<String>,
     filters: Option<Filters>,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Page<NodeSummary>, ApiError> {
-    list_nodes_impl(&state, kind, filters, limit, offset)
+    let h = state.current_vault()?;
+    list_nodes_impl(&h, kind, filters, limit, offset)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_node(state: State<'_, VaultHandle>, id: String) -> Result<NodeDetail, ApiError> {
-    get_node_impl(&state, id)
+pub fn get_node(state: State<'_, AppState>, id: String) -> Result<NodeDetail, ApiError> {
+    let h = state.current_vault()?;
+    get_node_impl(&h, id)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_problems(state: State<'_, VaultHandle>) -> Result<Vec<Problem>, ApiError> {
-    list_problems_impl(&state)
+pub fn list_problems(state: State<'_, AppState>) -> Result<Vec<Problem>, ApiError> {
+    let h = state.current_vault()?;
+    list_problems_impl(&h)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn reindex(state: State<'_, VaultHandle>, full: bool) -> Result<IndexReport, ApiError> {
-    reindex_impl(&state, full)
+pub fn reindex(state: State<'_, AppState>, full: bool) -> Result<IndexReport, ApiError> {
+    let h = state.current_vault()?;
+    reindex_impl(&h, full)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn upsert_node(
-    state: State<'_, VaultHandle>,
+    state: State<'_, AppState>,
     app: tauri::AppHandle,
     draft: chronos_core::Draft,
     dry_run: bool,
 ) -> Result<NodeDetail, ApiError> {
-    upsert_node_impl(&state, draft, dry_run, Some(&app))
+    let h = state.current_vault()?;
+    upsert_node_impl(&h, draft, dry_run, Some(&app))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn delete_node(
-    state: State<'_, VaultHandle>,
+    state: State<'_, AppState>,
     app: tauri::AppHandle,
     id: String,
 ) -> Result<DeleteReport, ApiError> {
-    delete_node_impl(&state, id, Some(&app))
+    let h = state.current_vault()?;
+    delete_node_impl(&h, id, Some(&app))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn attach_file(
-    state: State<'_, VaultHandle>,
+    state: State<'_, AppState>,
     app: tauri::AppHandle,
     node_id: String,
     src_path: String,
 ) -> Result<NodeDetail, ApiError> {
-    attach_file_impl(&state, node_id, src_path, Some(&app))
+    let h = state.current_vault()?;
+    attach_file_impl(&h, node_id, src_path, Some(&app))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn query_timeline(
-    state: State<'_, VaultHandle>,
+    state: State<'_, AppState>,
     window: TimelineWindow,
     filters: Option<Filters>,
     mode: Option<String>,
 ) -> Result<TimelineSlice, ApiError> {
-    query_timeline_impl(&state, window, filters, mode)
+    let h = state.current_vault()?;
+    query_timeline_impl(&h, window, filters, mode)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────

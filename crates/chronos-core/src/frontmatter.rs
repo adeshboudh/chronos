@@ -35,7 +35,7 @@ fn de_opt_str<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Erro
 use crate::edtf::Edtf;
 use crate::model::{
     Claim, ClaimStatus, Concept, Confidence, Document, Entity, EntityType, Event, EventDate,
-    Extras, Kind, Link, Node, Relation,
+    Extras, Kind, Link, Node, Relation, RolePeriod,
 };
 use crate::problem::{Problem, ProblemCode};
 
@@ -97,12 +97,27 @@ struct RawDocument {
 }
 
 #[derive(Deserialize)]
+struct RawRole {
+    role: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    start: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    end: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct RawEntity {
     name: Option<String>,
     #[serde(default)]
     aliases: Vec<String>,
     #[serde(rename = "type")]
     entity_type: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    birth_date: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    death_date: Option<String>,
+    #[serde(default)]
+    roles: Vec<RawRole>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
@@ -397,11 +412,38 @@ fn convert_entity(raw: RawEntity, body: &str, ctx: &mut Ctx) -> Option<Node> {
             return None;
         }
     };
+    let birth_date = match raw.birth_date.as_deref() {
+        None | Some("") => None,
+        Some(s) => parse_edtf_field("birth_date", s, ctx),
+    };
+    let death_date = match raw.death_date.as_deref() {
+        None | Some("") => None,
+        Some(s) => parse_edtf_field("death_date", s, ctx),
+    };
+    let roles = raw
+        .roles
+        .into_iter()
+        .filter_map(|r| {
+            let role = required("role", r.role, ctx)?;
+            let start = match r.start.as_deref() {
+                None | Some("") => None,
+                Some(s) => parse_edtf_field("role start", s, ctx),
+            };
+            let end = match r.end.as_deref() {
+                None | Some("") => None,
+                Some(s) => parse_edtf_field("role end", s, ctx),
+            };
+            Some(RolePeriod { role, start, end })
+        })
+        .collect();
     Some(Node::Entity(Entity {
         id: ctx.id.to_string(),
         name,
         aliases: raw.aliases,
         entity_type,
+        birth_date,
+        death_date,
+        roles,
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
@@ -534,6 +576,30 @@ pub fn serialize_node(node: &Node) -> String {
                 yv("type"),
                 serde_yaml_ng::to_value(e.entity_type).expect("entity type serializes"),
             );
+            if let Some(b) = &e.birth_date {
+                insert_str(&mut map, "birth_date", b.raw());
+            }
+            if let Some(d) = &e.death_date {
+                insert_str(&mut map, "death_date", d.raw());
+            }
+            if !e.roles.is_empty() {
+                let seq: Vec<Value> = e
+                    .roles
+                    .iter()
+                    .map(|r| {
+                        let mut rm = Mapping::new();
+                        insert_str(&mut rm, "role", &r.role);
+                        if let Some(s) = &r.start {
+                            insert_str(&mut rm, "start", s.raw());
+                        }
+                        if let Some(end) = &r.end {
+                            insert_str(&mut rm, "end", end.raw());
+                        }
+                        Value::Mapping(rm)
+                    })
+                    .collect();
+                map.insert(yv("roles"), Value::Sequence(seq));
+            }
             insert_list(&mut map, "tags", &e.tags);
             insert_links(&mut map, &e.links);
             insert_extras(&mut map, &e.extra);

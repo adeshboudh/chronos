@@ -1,0 +1,256 @@
+/*
+ * ThemeToggle — scoped to .tt-toggle
+ * All state driven by [aria-checked="true"] on the button itself.
+ * Scale via --tt-scale (default 0.26). Negative margins collapse layout size.
+ */
+
+.tt-toggle {
+  /* colour tokens */
+  --tt-track-light: rgb(17, 122, 245);
+  --tt-track-dark: rgb(37, 45, 55);
+  --tt-sun: rgb(236, 205, 45);
+  --tt-sun-shade: rgb(130, 133, 31);
+  --tt-moon: rgb(201, 201, 201);
+  --tt-moon-shade: rgb(108, 108, 108);
+  --tt-moon-spot: rgb(136, 147, 153);
+  --tt-cloud: rgb(243, 253, 255);
+  /* motion tokens */
+  --tt-travel: 218px;
+  --tt-drop: 173px;
+  --tt-ease: cubic-bezier(0.65, 0.05, 0.36, 1);
+  --tt-dur: 0.85s;
+  /* scale + layout collapse */
+  --tt-scale: 0.2;
+  --tt-w: 369px;
+  --tt-h: 145px;
+  /* thumb position (0px light, var(--tt-travel) dark) */
+  --x: 0px;
+
+  /* Track */
+  position: relative;
+  width: var(--tt-w);
+  height: var(--tt-h);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 200px;
+  overflow: hidden;
+  background: var(--tt-track-light);
+  box-shadow:
+    0 -4px 4px 0 rgba(0, 0, 0, 0.25),
+    0 4px 4px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -5px 14px 0 rgba(0, 0, 0, 0.25),
+    inset 0 7px 9px 0 rgba(0, 0, 0, 0.25);
+  transition:
+    background-color var(--tt-dur) var(--tt-ease),
+    box-shadow var(--tt-dur) var(--tt-ease);
+  -webkit-tap-highlight-color: transparent;
+
+  /* Scale down + negative-margin layout collapse */
+  transform: scale(var(--tt-scale));
+  transform-origin: center;
+  margin: calc((var(--tt-h) * var(--tt-scale) - var(--tt-h)) / 2)
+    calc((var(--tt-w) * var(--tt-scale) - var(--tt-w)) / 2);
+}
+.tt-toggle:focus-visible {
+  outline: 3px solid rgba(151, 71, 255, 0.9);
+  outline-offset: 6px;
+}
+.tt-toggle:hover {
+  --x: 20px;
+}
+
+.tt-toggle[aria-checked="true"] {
+  background: var(--tt-track-dark);
+  --x: var(--tt-travel);
+}
+.tt-toggle[aria-checked="true"]:hover {
+  --x: calc(var(--tt-travel) - 20px);
+}
+
+/* ── Rays ── */
+.tt-rays {
+  position: absolute;
+  left: -117px;
+  top: -118px;
+  width: 380px;
+  height: 380px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transform: translateX(var(--x));
+  transition: transform var(--tt-dur) var(--tt-ease);
+}
+.tt-rays span {
+  grid-area: 1/1;
+  border-radius: 50%;
+}
+.tt-rays span:nth-child(1) {
+  width: 150px;
+  height: 150px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.tt-rays span:nth-child(2) {
+  width: 236px;
+  height: 236px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.tt-rays span:nth-child(3) {
+  width: 322px;
+  height: 322px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* ── Clouds ── */
+.tt-clouds {
+  position: absolute;
+  width: 415px;
+  height: 214px;
+  color: var(--tt-cloud);
+  pointer-events: none;
+  transition: transform var(--tt-dur) var(--tt-ease);
+}
+.tt-clouds svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tt-clouds-back {
+  left: 0;
+  top: 0;
+  opacity: 0.6;
+  transform: translate(-25px, -3px) rotate(-2.6deg);
+}
+.tt-clouds-front {
+  left: 7px;
+  top: 8px;
+  transform: translateY(0);
+}
+
+.tt-toggle[aria-checked="true"] .tt-clouds-back {
+  transform: translate(-25px, 170px) rotate(-2.6deg);
+}
+.tt-toggle[aria-checked="true"] .tt-clouds-front {
+  transform: translateY(var(--tt-drop));
+}
+
+/* ── Stars ── */
+.tt-stars {
+  position: absolute;
+  left: 38px;
+  top: 12px;
+  width: 159px;
+  height: 118px;
+  pointer-events: none;
+  transform: translateY(calc(-1 * var(--tt-drop)));
+  transition: transform var(--tt-dur) var(--tt-ease);
+}
+.tt-toggle[aria-checked="true"] .tt-stars {
+  transform: translateY(0);
+}
+
+.tt-stars i {
+  position: absolute;
+  display: block;
+  color: #fff;
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.55));
+}
+.tt-stars i svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tt-toggle[aria-checked="true"] .tt-stars i {
+    animation: tt-twinkle 3s ease-in-out infinite;
+  }
+}
+@keyframes tt-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+/* ── Thumb ── */
+.tt-thumb {
+  position: absolute;
+  left: 10px;
+  top: 9px;
+  width: 127px;
+  height: 127px;
+  border-radius: 50%;
+  transform: translateX(var(--x));
+  transition: transform var(--tt-dur) var(--tt-ease);
+  box-shadow:
+    0 4px 4px 0 rgba(0, 0, 0, 0.25),
+    4px 7px 8px 0 rgba(0, 0, 0, 0.25);
+}
+
+.tt-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  transition:
+    opacity var(--tt-dur) var(--tt-ease),
+    transform var(--tt-dur) var(--tt-ease);
+}
+
+.tt-sun {
+  background: var(--tt-sun);
+  box-shadow:
+    inset 0 -5px 4px 0 var(--tt-sun-shade),
+    inset 3px 4px 4px 0 rgba(255, 255, 255, 0.6);
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+.tt-toggle[aria-checked="true"] .tt-sun {
+  opacity: 0;
+  transform: scale(0.55) rotate(-90deg);
+}
+
+.tt-moon {
+  background: var(--tt-moon);
+  box-shadow:
+    inset 0 -5px 4px 0 var(--tt-moon-shade),
+    inset 3px 4px 4px 0 rgba(255, 255, 255, 0.6);
+  opacity: 0;
+  transform: scale(0.55) rotate(90deg);
+}
+.tt-toggle[aria-checked="true"] .tt-moon {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.tt-spot {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--tt-moon-spot);
+  box-shadow: inset 0 1px 4px 0 rgba(0, 0, 0, 0.25);
+}
+.tt-spot:nth-child(1) {
+  width: 34px;
+  height: 34px;
+  left: 18px;
+  top: 22px;
+}
+.tt-spot:nth-child(2) {
+  width: 22px;
+  height: 22px;
+  left: 62px;
+  top: 30px;
+}
+.tt-spot:nth-child(3) {
+  width: 26px;
+  height: 26px;
+  left: 44px;
+  top: 74px;
+}

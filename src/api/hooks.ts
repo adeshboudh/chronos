@@ -1,7 +1,9 @@
+import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands } from "./client";
 import { keys } from "./keys";
 import type { Draft, NodeDetail, Filters, TimelineWindow } from "./client";
+import type { VaultInfo } from "../bindings";
 
 // unwrap the tauri-specta Result envelope
 async function unwrap<T>(
@@ -10,6 +12,25 @@ async function unwrap<T>(
   const r = await p;
   if (r.status === "ok") return r.data;
   throw r.error;
+}
+
+export function useVaultInfo() {
+  return useQuery<VaultInfo | null>({
+    queryKey: ["vault-info"],
+    queryFn: () => commands.getVaultInfo(),
+    staleTime: Infinity,
+  });
+}
+
+export function useOpenVault() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (path: string) => unwrap(commands.openVault(path)),
+    onSuccess: (info: VaultInfo) => {
+      qc.setQueryData(["vault-info"], info);
+      qc.invalidateQueries();
+    },
+  });
 }
 
 export function useListNodes(kind?: string) {
@@ -65,6 +86,26 @@ export function useReindex() {
     mutationFn: () => unwrap(commands.reindex(false)),
     onSuccess: () => qc.invalidateQueries(),
   });
+}
+
+/**
+ * Returns a callback that computes the full-vault date extent (min/max in days
+ * from epoch) for framing the timeline (Fit). Nodes without a `sort_key` (undated)
+ * are ignored; returns null when no dated node exists. Fetches all summaries with
+ * a large limit — cheap enough for a rare button click.
+ */
+export function useTimelineExtent() {
+  return useCallback(async (): Promise<{ min: number; max: number } | null> => {
+    const page = await unwrap(commands.listNodes(null, null, 1_000_000, 0));
+    let min = Infinity;
+    let max = -Infinity;
+    for (const n of page.items) {
+      if (n.sort_key == null) continue;
+      min = Math.min(min, n.sort_key);
+      max = Math.max(max, n.sort_key_end ?? n.sort_key);
+    }
+    return Number.isFinite(min) ? { min, max } : null;
+  }, []);
 }
 
 export function useTimeline(window: TimelineWindow, filters?: Filters, enabled = true) {

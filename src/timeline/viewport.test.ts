@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dayToX, xToDay, viewportWindow, clampDpp, zoomAt, panBy, quantizeWindow } from "./viewport";
+import { dayToX, xToDay, viewportWindow, clampDpp, zoomAt, panBy, quantizeWindow, clampFuture, maxVisibleDay } from "./viewport";
 import type { Viewport } from "./types";
 
 const vp: Viewport = { centerDay: 0, dpp: 10, width: 1000, height: 400 };
@@ -21,13 +21,13 @@ describe("projection", () => {
 });
 
 describe("clampDpp", () => {
-  it("clamps to the coarsest and finest zoom for the given width", () => {
-    expect(clampDpp(10, 1000)).toBe(10);              // in range
-    expect(clampDpp(1e6, 1000)).toBeCloseTo(146.1, 3); // coarsest = 146100/1000
-    expect(clampDpp(1e-9, 1000)).toBeCloseTo(0.003, 6); // finest = 3/1000
+  it("clamps to the coarsest and finest zoom (px/yr scale, width-independent)", () => {
+    expect(clampDpp(10, 1000)).toBe(10);                  // in range
+    expect(clampDpp(1e6, 1000)).toBeCloseTo(1043.571, 2); // coarsest = 365.25/0.35 px/yr
+    expect(clampDpp(1e-9, 1000)).toBeCloseTo(0.86964, 4); // finest = 365.25/420 px/yr
   });
-  it("returns dpp unchanged when width is zero", () => {
-    expect(clampDpp(10, 0)).toBe(10);
+  it("clamp is width-independent (design clamps scale, not days-visible)", () => {
+    expect(clampDpp(1e6, 100)).toBeCloseTo(clampDpp(1e6, 5000), 6);
   });
 });
 
@@ -41,6 +41,19 @@ describe("zoomAt", () => {
     const z = zoomAt(vp, 0.5, 500);
     expect(z.centerDay).toBe(0);
     expect(z.dpp).toBe(5);
+  });
+});
+
+describe("clampFuture", () => {
+  it("pulls center back so the right edge never passes the future cap", () => {
+    const future: Viewport = { centerDay: maxVisibleDay() + 1_000_000, dpp: 10, width: 1000, height: 400 };
+    const clamped = clampFuture(future);
+    const rightEdgeDay = xToDay(future.width, clamped);
+    expect(rightEdgeDay).toBeCloseTo(maxVisibleDay(), 0);
+  });
+  it("leaves a past-facing viewport untouched", () => {
+    const past: Viewport = { centerDay: 0, dpp: 10, width: 1000, height: 400 };
+    expect(clampFuture(past).centerDay).toBe(0);
   });
 });
 

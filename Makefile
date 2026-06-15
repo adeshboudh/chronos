@@ -1,5 +1,5 @@
 .PHONY: test test-rust test-frontend lint fmt build build-frontend \
-        bindings dev clean check gen-vault
+        bindings dev clean check gen-vault gen-india-vault
 
 # ── test ─────────────────────────────────────────────────────────────────────
 
@@ -41,13 +41,20 @@ bindings:
 # ── dev: run the Tauri app (requires CHRONOS_VAULT or uses XDG default) ───────
 
 dev:
-	CHRONOS_VAULT=$${CHRONOS_VAULT:-$$HOME/.local/share/chronos-vault} \
+	env -u GTK_PATH -u GTK_EXE_PREFIX -u GTK_IM_MODULE_FILE \
+	    -u GSETTINGS_SCHEMA_DIR -u GIO_MODULE_DIR -u LOCPATH \
+	    CHRONOS_VAULT=$${CHRONOS_VAULT:-$$HOME/.local/share/chronos-vault} \
 	  cargo tauri dev
 
 # ── gen-vault: generate 5k synthetic vault for the M1 spike ──────────────────
 
 gen-vault:
 	cargo run -p chronos-devtools -- gen --events 5000 --bce --seed 1 --out $${CHRONOS_VAULT:-/tmp/chronos-5k}
+
+# ── gen-india-vault: real India-politics sample vault ────────────────────────
+
+gen-india-vault:
+	cargo run -p chronos-devtools -- gen-india --out $${CHRONOS_VAULT:-/tmp/chronos-india}
 
 # ── clean ─────────────────────────────────────────────────────────────────────
 

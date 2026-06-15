@@ -39,6 +39,10 @@ pub struct TimelineMark {
     pub ongoing: bool,
     pub precision: Option<String>,
     pub circa: bool,
+    /// Entity slugs this mark is linked to via `entities:[]` (node_refs). Used by
+    /// the timeline Tracks view to group events under entity rows. Filled by a
+    /// batched lookup after the main query, not a per-row join.
+    pub entities: Vec<String>,
 }
 
 /// `query_timeline` result. `truncated` is set when the safety cap clipped the
@@ -276,6 +280,7 @@ impl Index {
                 ongoing: r.get::<_, i64>(5)? != 0,
                 precision: r.get(6)?,
                 circa: r.get::<_, i64>(7)? != 0,
+                entities: Vec::new(),
             })
         })?;
         let mut marks = rows.collect::<Result<Vec<_>, _>>()?;
@@ -283,6 +288,37 @@ impl Index {
         if truncated {
             marks.truncate(cap as usize);
         }
+
+        // Batched entity-ref fill: one query for all returned mark ids, grouped into
+        // a map, then assigned onto each mark (avoids a per-row N+1 / fat join).
+        if !marks.is_empty() {
+            use std::collections::HashMap;
+            let placeholders = vec!["?"; marks.len()].join(",");
+            let refs_sql = format!(
+                "SELECT node_id, ref_id FROM node_refs
+                 WHERE ref_field = 'entities' AND node_id IN ({placeholders})"
+            );
+            let mut refs_stmt = self.conn.prepare(&refs_sql)?;
+            let id_params: Vec<rusqlite::types::Value> = marks
+                .iter()
+                .map(|m| rusqlite::types::Value::Text(m.id.clone()))
+                .collect();
+            let mut by_node: HashMap<String, Vec<String>> = HashMap::new();
+            let ref_rows = refs_stmt.query_map(
+                rusqlite::params_from_iter(id_params),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )?;
+            for row in ref_rows {
+                let (node_id, ref_id) = row?;
+                by_node.entry(node_id).or_default().push(ref_id);
+            }
+            for m in &mut marks {
+                if let Some(ents) = by_node.remove(&m.id) {
+                    m.entities = ents;
+                }
+            }
+        }
+
         Ok(TimelineSlice { marks, window: win, truncated })
     }
 
@@ -382,8 +418,8 @@ mod tests {
 
     fn timeline_index() -> (tempfile::TempDir, Index) {
         let files: &[(&str, &str)] = &[
-            // point inside window
-            ("events/inside.md", "---\nkind: event\ntitle: Inside\ndate: 1990\n---\n"),
+            // point inside window (linked to an entity → entities[] on the mark)
+            ("events/inside.md", "---\nkind: event\ntitle: Inside\ndate: 1990\nentities: [nehru]\n---\n"),
             // point before window
             ("events/before.md", "---\nkind: event\ntitle: Before\ndate: 1800\n---\n"),
             // point after window
@@ -422,6 +458,22 @@ mod tests {
         assert!(!ids.contains("undated"), "undated node leaked in");
         assert!(!slice.truncated);
         assert_eq!(slice.window, win);
+    }
+
+    #[test]
+    fn timeline_marks_carry_entity_refs() {
+        use chronos_core::days_from_epoch;
+        let (_d, index) = timeline_index();
+        let win = TimelineWindow {
+            start: days_from_epoch(1900, 1, 1),
+            end: days_from_epoch(2000, 12, 31),
+        };
+        let slice = index.query_timeline(win, &Filters::default(), 10_000).unwrap();
+        let inside = slice.marks.iter().find(|m| m.id == "inside").unwrap();
+        assert_eq!(inside.entities, vec!["nehru".to_string()]);
+        // marks with no entity link carry an empty vec
+        let straddle = slice.marks.iter().find(|m| m.id == "straddle").unwrap();
+        assert!(straddle.entities.is_empty());
     }
 
     #[test]

@@ -5,6 +5,17 @@
 
 
 export const commands = {
+async getVaultInfo() : Promise<VaultInfo | null> {
+    return await TAURI_INVOKE("get_vault_info");
+},
+async openVault(path: string) : Promise<Result<VaultInfo, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_vault", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async listNodes(kind: string | null, filters: Filters | null, limit: number | null, offset: number | null) : Promise<Result<Page<NodeSummary>, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_nodes", { kind, filters, limit, offset }) };
@@ -94,7 +105,7 @@ vaultChanged: "vault-changed"
  * Tauri v2 accepts `Result<T, E>` from commands when `E: serde::Serialize`;
  * no extra trait is required.
  */
-export type ApiError = { code: "validation"; data: { problems: Problem[] } } | { code: "not_found"; data: { id: string } } | { code: "slug_conflict"; data: { id: string } } | { code: "io"; data: { message: string } } | { code: "index"; data: { message: string } }
+export type ApiError = { code: "validation"; data: { problems: Problem[] } } | { code: "not_found"; data: { id: string } } | { code: "slug_conflict"; data: { id: string } } | { code: "no_vault" } | { code: "io"; data: { message: string } } | { code: "index"; data: { message: string } }
 export type ClaimStatus = "open" | "supported" | "contested" | "refuted"
 export type Confidence = "established" | "likely" | "disputed" | "speculative"
 export type DeleteReport = { id: string; 
@@ -116,7 +127,7 @@ export type DraftEntity = { id: string | null; name: string; aliases?: string[];
  * Defaults to `EntityType::Person` in `into_node()` when `None`, because
  * `Entity::entity_type` is required (non-`Option`).
  */
-entity_type: EntityType | null; tags?: string[]; links?: Link[]; body?: string }
+entity_type: EntityType | null; birth_date: string | null; death_date: string | null; roles?: RolePeriodDraft[]; tags?: string[]; links?: Link[]; body?: string }
 export type DraftEvent = { id: string | null; title: string; date: EventDate; tags?: string[]; entities?: string[]; concepts?: string[]; links?: Link[]; body?: string }
 export type EntityType = "person" | "org" | "place" | "product" | "party" | "institution"
 /**
@@ -138,7 +149,15 @@ export type NodeDetail = { id: string; kind: string; title: string; body: string
 /**
  * Node fields serialized as JSON (for form hydration).
  */
-frontmatter: JsonValue; entities: string[]; concepts: string[]; outbound: ResolvedLink[]; inbound: ResolvedLink[]; problems: Problem[] }
+frontmatter: JsonValue; 
+/**
+ * Tags array (separate from meta for easy form hydration).
+ */
+tags: string[]; 
+/**
+ * Raw date string: point = EDTF string, range = "start/end" or "start/.." (for events only).
+ */
+date_raw: string | null; entities: string[]; concepts: string[]; outbound: ResolvedLink[]; inbound: ResolvedLink[]; problems: Problem[] }
 export type NodeSummary = { id: string; kind: string; title: string; date_raw: string | null; sort_key: number | null; sort_key_end: number | null; ongoing: boolean; precision: string | null; circa: boolean; tags: string[]; meta: JsonValue; file_path: string }
 export type Page<T> = { items: T[]; total: number }
 export type Problem = { code: ProblemCode; 
@@ -166,12 +185,22 @@ export type ResolvedLink = { other_id: string;
  * None = dangling target.
  */
 other_title: string | null; other_kind: string | null; relation: string; role: string | null; confidence: string | null; note: string | null; sources: string[] }
+/**
+ * Form-shaped role period: raw EDTF strings (parsed in `into_node`).
+ */
+export type RolePeriodDraft = { role: string; start: string | null; end: string | null }
 export type Severity = "error" | "warning"
 /**
  * One drawable mark. Lean by design — the timeline renders thousands, so this
  * carries only what the canvas pipeline needs (no tags/meta/file_path).
  */
-export type TimelineMark = { id: string; kind: string; title: string; sort_key: number; sort_key_end: number; ongoing: boolean; precision: string | null; circa: boolean }
+export type TimelineMark = { id: string; kind: string; title: string; sort_key: number; sort_key_end: number; ongoing: boolean; precision: string | null; circa: boolean; 
+/**
+ * Entity slugs this mark is linked to via `entities:[]` (node_refs). Used by
+ * the timeline Tracks view to group events under entity rows. Filled by a
+ * batched lookup after the main query, not a per-row join.
+ */
+entities: string[] }
 /**
  * `query_timeline` result. `truncated` is set when the safety cap clipped the
  * window (frontend should narrow the window or zoom in).
@@ -183,6 +212,7 @@ export type TimelineSlice = { marks: TimelineMark[]; window: TimelineWindow; tru
  */
 export type TimelineWindow = { start: number; end: number }
 export type VaultChanged = { changed: string[]; removed: string[]; source: string }
+export type VaultInfo = { path: string; name: string }
 
 /** tauri-specta globals **/
 

@@ -6,24 +6,18 @@ mod error;
 mod events;
 mod state;
 
+use state::{AppConfig, AppState, VaultHandle};
 use tauri_specta::{collect_commands, collect_events, Builder};
 
 fn main() {
-    let builder = Builder::<tauri::Wry>::new()
-        .commands(collect_commands![
-            commands::list_nodes,
-            commands::get_node,
-            commands::list_problems,
-            commands::reindex,
-            commands::query_timeline,
-            commands::upsert_node,
-            commands::delete_node,
-            commands::attach_file,
-        ])
-        .events(collect_events![
-            events::VaultChanged,
-            events::ProblemsUpdated,
-        ]);
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let builder = specta_builder();
 
     #[cfg(debug_assertions)]
     builder
@@ -34,26 +28,33 @@ fn main() {
         )
         .expect("Failed to export typescript bindings");
 
+    // ── resolve vault: env var > config file > none (show picker) ────────────
+    let cfg_path = state::config_path();
+    let cfg = AppConfig::load(&cfg_path);
+
     let vault_root = std::env::var("CHRONOS_VAULT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
-            let data = std::env::var("XDG_DATA_HOME")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|_| {
-                    std::path::PathBuf::from(
-                        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
-                    )
-                    .join(".local/share")
-                });
-            data.join("chronos-vault")
-        });
+        .ok()
+        .or_else(|| cfg.last_vault.clone());
 
-    let handle = state::VaultHandle::bootstrap(vault_root).expect("vault bootstrap");
+    let initial_handle = vault_root.and_then(|root| {
+        tracing::info!(path = %root.display(), "bootstrapping vault from config");
+        match VaultHandle::bootstrap(root) {
+            Ok(h) => { tracing::info!("vault ready"); Some(h) }
+            Err(e) => { tracing::warn!("vault bootstrap failed: {e}"); None }
+        }
+    });
+
+    if initial_handle.is_none() {
+        tracing::info!("no vault configured — waiting for user to open one");
+    }
+
+    let app_state = AppState::new(cfg_path, initial_handle);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(handle)
+        .manage(app_state)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
@@ -66,6 +67,8 @@ fn main() {
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
+            commands::get_vault_info,
+            commands::open_vault,
             commands::list_nodes,
             commands::get_node,
             commands::list_problems,
