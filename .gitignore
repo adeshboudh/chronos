@@ -13,3 +13,4 @@ src-tauri/gen/
 # Docs/plans
 docs/superpowers/
 indian-politics/.vault/index.db*
+.fuse_hidden*
