@@ -8,7 +8,8 @@ import { lanePack } from "./lanePack";
 export function buildRenderPlan(marks: TimelineMark[], vp: Viewport): RenderPlan {
   const spans = marks.filter(isSpan);
   const points = marks.filter((m) => !isSpan(m));
-  const { bands, laneCount } = lanePack(spans, vp);
+  const todayDay = Math.floor(Date.now() / 86400000);
+  const { bands, laneCount } = lanePack(spans, vp, todayDay);
   const { points: pts, clusters } = cluster(bucketize(points, vp), vp);
   // bucketize returns buckets in index order and cluster preserves it, so pts are x-sorted.
   return { bands, points: pts, clusters, laneCount };

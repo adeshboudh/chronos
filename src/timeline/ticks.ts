@@ -52,8 +52,9 @@ export function buildTicks(vp: Viewport): Tick[] {
   // Next-finer level (if any): emitted faded, ramping with its own spacing.
   const subStep = primaryIdx > 0 ? YEAR_STEPS[primaryIdx - 1] : 0;
   const subSpacing = subStep * pxPerYear;
+  // Cap at 0.55 so sub-ticks never reach primary prominence at transition boundaries.
   const subOpacity = subStep
-    ? Math.max(0, Math.min(1, (subSpacing - FADE_LO) / (TARGET_PX - FADE_LO)))
+    ? Math.max(0, Math.min(0.55, (subSpacing - FADE_LO) / (TARGET_PX - FADE_LO)))
     : 0;
 
   // Sub-ticks only contribute when visible; otherwise draw primaries alone.

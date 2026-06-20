@@ -2,9 +2,7 @@
 //! the caller serializes + writes them.
 
 use crate::rng::Rng;
-use chronos_core::model::{
-    Concept, Entity, EntityType, Event, EventDate, Node,
-};
+use chronos_core::model::{Concept, Entity, EntityType, Event, EventDate, Node};
 
 /// Format a year as a 4-digit-body EDTF year string.
 /// Negative years become "-NNNN" (4 digits after the sign), which is what
@@ -57,7 +55,7 @@ pub fn gen_date_raw_in(r: &mut Rng, lo: i64, hi: i64, bce: bool) -> String {
                 yf // fallback for BCE or out-of-range
             }
         }
-        91..=94 => format!("{yf}~"),  // circa (Edtf::parse uses suffix '~')
+        91..=94 => format!("{yf}~"), // circa (Edtf::parse uses suffix '~')
         95..=98 => {
             // closed range of 1..=10 years
             let end = (year + r.range_i64(1, 10)).min(hi);
@@ -129,7 +127,6 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
             entity_type,
             birth_date: None,
             death_date: None,
-            roles: vec![],
             tags: vec![],
             links: vec![],
             body: format!("Synthetic entity {i}.\n"),
@@ -140,6 +137,8 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
     // Concept pool.
     for i in 0..CONCEPT_POOL {
         nodes.push(Node::Concept(Concept {
+            date: None,
+            end_date: None,
             id: concept_id(i),
             name: format!("Concept {i:03}"),
             tags: vec![],
@@ -159,11 +158,6 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
         if r.chance(20) {
             tags.push(tag_pool[r.pick(tag_pool.len())].to_string());
         }
-        let entities = if r.chance(60) {
-            vec![entity_id(r.pick(ENTITY_POOL))]
-        } else {
-            vec![]
-        };
         let concepts = if r.chance(30) {
             vec![concept_id(r.pick(CONCEPT_POOL))]
         } else {
@@ -174,7 +168,6 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
             title: format!("Event {i:04}"),
             date,
             tags,
-            entities,
             concepts,
             links: vec![], // populated in Task 5
             body: format!("Synthetic event {i} for the M1 spike.\n"),
@@ -214,7 +207,19 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
                 extra: Default::default(),
             });
         }
-        // involves: explicit edge to an entity ~25% (in addition to entities[]).
+        // involves: loose entity association ~60% (was the standalone entities[] field).
+        if r.chance(60) {
+            links.push(Link {
+                to: entity_id(r.pick(ENTITY_POOL)),
+                relation: Relation::Involves,
+                role: None,
+                confidence: None,
+                note: None,
+                sources: vec![],
+                extra: Default::default(),
+            });
+        }
+        // involves: a second, independent edge ~25% of the time.
         if r.chance(25) {
             links.push(Link {
                 to: entity_id(r.pick(ENTITY_POOL)),
@@ -255,7 +260,10 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
         ),
     ];
 
-    GenPlan { nodes, problem_files }
+    GenPlan {
+        nodes,
+        problem_files,
+    }
 }
 
 #[cfg(test)]
@@ -265,14 +273,26 @@ mod plan_tests {
 
     #[test]
     fn generate_is_deterministic_and_sized() {
-        let a = generate(&GenConfig { events: 200, bce: true, seed: 5 });
-        let b = generate(&GenConfig { events: 200, bce: true, seed: 5 });
+        let a = generate(&GenConfig {
+            events: 200,
+            bce: true,
+            seed: 5,
+        });
+        let b = generate(&GenConfig {
+            events: 200,
+            bce: true,
+            seed: 5,
+        });
         // Same seed → identical ids in identical order.
         let ids_a: Vec<&str> = a.nodes.iter().map(|n| n.id()).collect();
         let ids_b: Vec<&str> = b.nodes.iter().map(|n| n.id()).collect();
         assert_eq!(ids_a, ids_b);
 
-        let events = a.nodes.iter().filter(|n| matches!(n, Node::Event(_))).count();
+        let events = a
+            .nodes
+            .iter()
+            .filter(|n| matches!(n, Node::Event(_)))
+            .count();
         assert_eq!(events, 200);
         // Entities + concepts pools exist so events have something to reference.
         assert!(a.nodes.iter().any(|n| matches!(n, Node::Entity(_))));
@@ -282,7 +302,11 @@ mod plan_tests {
     #[test]
     fn events_carry_valid_links() {
         use chronos_core::model::Relation;
-        let plan = generate(&GenConfig { events: 300, bce: true, seed: 11 });
+        let plan = generate(&GenConfig {
+            events: 300,
+            bce: true,
+            seed: 11,
+        });
         let event_ids: std::collections::HashSet<String> = plan
             .nodes
             .iter()
@@ -308,7 +332,11 @@ mod plan_tests {
 
     #[test]
     fn problem_files_present_and_pathed() {
-        let plan = generate(&GenConfig { events: 100, bce: true, seed: 2 });
+        let plan = generate(&GenConfig {
+            events: 100,
+            bce: true,
+            seed: 2,
+        });
         assert!(!plan.problem_files.is_empty(), "no problem files generated");
         for (path, _contents) in &plan.problem_files {
             assert!(path.ends_with(".md"), "problem path not markdown: {path}");
@@ -318,7 +346,11 @@ mod plan_tests {
 
     #[test]
     fn ids_are_unique() {
-        let plan = generate(&GenConfig { events: 500, bce: true, seed: 3 });
+        let plan = generate(&GenConfig {
+            events: 500,
+            bce: true,
+            seed: 3,
+        });
         let mut ids: Vec<&str> = plan.nodes.iter().map(|n| n.id()).collect();
         ids.sort();
         let before = ids.len();
@@ -360,6 +392,9 @@ mod date_tests {
                 break;
             }
         }
-        assert!(saw_bce, "BCE-enabled generation never produced a negative year");
+        assert!(
+            saw_bce,
+            "BCE-enabled generation never produced a negative year"
+        );
     }
 }

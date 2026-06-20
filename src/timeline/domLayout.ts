@@ -12,10 +12,12 @@ export interface ChipData {
   title: string;
   x: number;    // anchor x (left edge for spans, center for points)
   x1: number;   // right edge (== x for points)
+  nextX0?: number; // px start of next chip sharing this lane — caps render width
   lane: number;
   fuzzy: boolean;
   ongoing: boolean;
   isSpan: boolean;
+  isAbove: boolean; // point marks render above axis; span marks render below
 }
 
 export interface EraBandData {
@@ -51,7 +53,7 @@ export interface DomLayout {
 
 const CLUSTER_THRESHOLD = 3;
 
-export function buildDomLayout(marks: TimelineMark[], vp: Viewport): DomLayout {
+export function buildDomLayout(marks: TimelineMark[], vp: Viewport, todayDay: number): DomLayout {
   const eventDocs = marks.filter((m) => m.kind === "event" || m.kind === "document");
   const concepts = marks.filter((m) => m.kind === "concept");
   const claims = marks.filter((m) => m.kind === "claim");
@@ -66,7 +68,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport): DomLayout {
   const { points, clusters: clusterPills } = cluster(buckets, vp, 24, CLUSTER_THRESHOLD);
 
   // Lane-pack span marks
-  const { bands } = lanePack(spanMarks, vp);
+  const { bands } = lanePack(spanMarks, vp, todayDay);
 
   // Build chips
   const chips: ChipData[] = [
@@ -80,6 +82,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport): DomLayout {
       fuzzy: p.fuzzy,
       ongoing: false,
       isSpan: false,
+      isAbove: p.mark.kind === "document", // docs hang above; events go below
     })),
     ...bands.map((b) => ({
       id: b.mark.id,
@@ -87,10 +90,12 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport): DomLayout {
       title: b.mark.title,
       x: b.x0,
       x1: b.x1,
+      nextX0: b.nextX0,
       lane: b.lane,
       fuzzy: b.fuzzy,
       ongoing: b.ongoing,
       isSpan: true,
+      isAbove: b.mark.kind === "document", // doc spans above; event spans below
     })),
   ].sort((a, b) => a.x - b.x);
 
@@ -99,7 +104,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport): DomLayout {
   const laneEndsEra: number[] = [];
   const eraBands: EraBandData[] = conceptsSorted.map((m) => {
     const x0 = dayToX(m.sort_key, vp);
-    const x1 = m.ongoing ? vp.width + 20 : dayToX(m.sort_key_end, vp);
+    const x1 = m.ongoing ? dayToX(todayDay, vp) : dayToX(m.sort_key_end, vp);
     let lane = laneEndsEra.findIndex((end) => end <= x0 - 6);
     if (lane === -1) { lane = laneEndsEra.length; laneEndsEra.push(x1); }
     else { laneEndsEra[lane] = x1; }
@@ -112,7 +117,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport): DomLayout {
     .sort((a, b) => a.sort_key - b.sort_key)
     .map((m) => {
       const x0 = dayToX(m.sort_key, vp);
-      const x1 = m.ongoing ? vp.width + 20 : dayToX(m.sort_key_end, vp);
+      const x1 = m.ongoing ? dayToX(todayDay, vp) : dayToX(m.sort_key_end, vp);
       let lane = laneEndsEra.findIndex((end) => end <= x0 - 6);
       if (lane === -1) { lane = laneEndsEra.length; laneEndsEra.push(x1); }
       else { laneEndsEra[lane] = x1; }

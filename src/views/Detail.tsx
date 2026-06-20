@@ -115,7 +115,7 @@ function PersonTimeline({
 
       {roles.length === 0 && (
         <div style={{ fontSize: 11, color: "var(--ink-3)", fontStyle: "italic", marginTop: 6 }}>
-          No roles yet — add positions in the entity editor.
+          No roles yet — link an event to this entity with relation "involves" and a role.
         </div>
       )}
     </div>

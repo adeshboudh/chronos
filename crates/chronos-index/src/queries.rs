@@ -39,7 +39,7 @@ pub struct TimelineMark {
     pub ongoing: bool,
     pub precision: Option<String>,
     pub circa: bool,
-    /// Entity slugs this mark is linked to via `entities:[]` (node_refs). Used by
+    /// Entity slugs this mark is linked to via outbound `involves` links. Used by
     /// the timeline Tracks view to group events under entity rows. Filled by a
     /// batched lookup after the main query, not a per-row join.
     pub entities: Vec<String>,
@@ -178,13 +178,10 @@ fn build_where(kind: Option<Kind>, f: &Filters) -> (String, Vec<String>) {
     }
     for e in &f.entities {
         clauses.push(
-            "(EXISTS (SELECT 1 FROM node_refs r WHERE r.node_id = nodes.id
-                      AND r.ref_field = 'entities' AND r.ref_id = ?)
-              OR EXISTS (SELECT 1 FROM links l WHERE l.from_id = nodes.id
-                      AND l.relation = 'involves' AND l.to_id = ?))"
+            "EXISTS (SELECT 1 FROM links l WHERE l.from_id = nodes.id
+                      AND l.relation = 'involves' AND l.to_id = ?)"
                 .into(),
         );
-        params.push(e.clone());
         params.push(e.clone());
     }
     for c in &f.concepts {
@@ -291,12 +288,14 @@ impl Index {
 
         // Batched entity-ref fill: one query for all returned mark ids, grouped into
         // a map, then assigned onto each mark (avoids a per-row N+1 / fat join).
+        // Entities come from `involves` links (from_id = mark, to_id = entity), not
+        // a separate frontmatter field — single source of truth for event↔entity ties.
         if !marks.is_empty() {
             use std::collections::HashMap;
             let placeholders = vec!["?"; marks.len()].join(",");
             let refs_sql = format!(
-                "SELECT node_id, ref_id FROM node_refs
-                 WHERE ref_field = 'entities' AND node_id IN ({placeholders})"
+                "SELECT from_id, to_id FROM links
+                 WHERE relation = 'involves' AND from_id IN ({placeholders})"
             );
             let mut refs_stmt = self.conn.prepare(&refs_sql)?;
             let id_params: Vec<rusqlite::types::Value> = marks
@@ -371,8 +370,16 @@ impl Index {
         )?;
         let problems = rows_to_problems(&mut p_stmt, [id, summary.file_path.as_str()])?;
 
+        // Entities come from outbound `involves` links, not a separate frontmatter
+        // field — single source of truth shared with the Tracks view.
+        let entities = outbound
+            .iter()
+            .filter(|l| l.relation == "involves")
+            .map(|l| l.other_id.clone())
+            .collect();
+
         Ok(Some(NodeRecord {
-            entities: refs("entities")?,
+            entities,
             concepts: refs("concepts")?,
             summary,
             outbound,
@@ -395,7 +402,7 @@ mod tests {
             ),
             (
                 "events/launch.md",
-                "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\ntags: [ai]\nentities: [openai]\n---\n",
+                "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\ntags: [ai]\nlinks:\n  - to: openai\n    relation: involves\n---\n",
             ),
             (
                 "events/funding.md",
@@ -418,8 +425,8 @@ mod tests {
 
     fn timeline_index() -> (tempfile::TempDir, Index) {
         let files: &[(&str, &str)] = &[
-            // point inside window (linked to an entity → entities[] on the mark)
-            ("events/inside.md", "---\nkind: event\ntitle: Inside\ndate: 1990\nentities: [nehru]\n---\n"),
+            // point inside window (linked to an entity via an involves link)
+            ("events/inside.md", "---\nkind: event\ntitle: Inside\ndate: 1990\nlinks:\n  - to: nehru\n    relation: involves\n---\n"),
             // point before window
             ("events/before.md", "---\nkind: event\ntitle: Before\ndate: 1800\n---\n"),
             // point after window
@@ -529,16 +536,16 @@ mod tests {
     }
 
     #[test]
-    fn entity_filter_unions_refs_and_involves_links() {
+    fn entity_filter_matches_involves_links() {
         let (_dir, index) = built_index();
-        // launch references openai via entities[]; funding via an involves link
+        // both launch and funding link to openai via an involves edge
         let f = Filters {
             entities: vec!["openai".into()],
             ..Default::default()
         };
         let page = index.list_nodes(None, &f, 100, 0).unwrap();
         let ids: Vec<&str> = page.items.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, vec!["funding", "launch"], "union semantics (SD-6.3)");
+        assert_eq!(ids, vec!["funding", "launch"]);
     }
 
     #[test]
@@ -624,7 +631,7 @@ mod tests {
         let files: &[(&str, &str)] = &[
             (
                 "events/e.md",
-                "---\nkind: event\ntitle: E\ndate: 1970\nentities: [x]\nconcepts: [y]\n---\n",
+                "---\nkind: event\ntitle: E\ndate: 1970\nconcepts: [y]\nlinks:\n  - to: x\n    relation: involves\n---\n",
             ),
             (
                 "entities/x.md",

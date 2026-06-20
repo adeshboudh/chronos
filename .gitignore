@@ -5,16 +5,11 @@ target/
 # Frontend
 node_modules/
 dist/
-chronos-ui/
+# chronos-ui/
 
 # Tauri generated
 src-tauri/gen/
 
-# Vault data
-indian-politics/
-
 # Docs/plans
 docs/superpowers/
-
-# Misc
-README.md
+indian-politics/.vault/index.db*

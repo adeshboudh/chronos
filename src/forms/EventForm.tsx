@@ -18,7 +18,6 @@ function buildEventDraft(opts: {
     title: opts.title,
     date: { Point: opts.dateRaw },
     tags: opts.tags,
-    entities: [],
     concepts: [],
     links: [],
     body: opts.body,

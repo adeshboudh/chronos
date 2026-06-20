@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Library } from "./views/Library";
@@ -6,6 +6,7 @@ import { Timeline } from "./views/Timeline";
 import { Detail } from "./views/Detail";
 import { VaultPicker } from "./views/VaultPicker";
 import { ProblemsPanel } from "./components/ProblemsPanel";
+import { RolesPanel } from "./components/RolesPanel";
 import { EditModal } from "./components/EditModal";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { Titlebar } from "./components/Titlebar";
@@ -14,8 +15,27 @@ import { StatusBar } from "./components/StatusBar";
 import { useReindex, useTimelineExtent, useVaultInfo } from "./api/hooks";
 import { commands } from "./api/client";
 import { useUi } from "./stores/ui";
+import { NodeGlyph } from "./components/NodeGlyph";
 import { zoomAt, clampDpp, clampFuture } from "./timeline/viewport";
 import type { Viewport } from "./timeline/types";
+import type { EditingKind } from "./stores/ui";
+
+const KINDS: { kind: EditingKind; label: string }[] = [
+  { kind: "event",    label: "Event" },
+  { kind: "document", label: "Document" },
+  { kind: "entity",   label: "Entity" },
+  { kind: "concept",  label: "Concept" },
+  { kind: "claim",    label: "Claim" },
+];
+
+const ENTITY_TYPES = [
+  { type: "person",      label: "Person" },
+  { type: "org",         label: "Organization" },
+  { type: "place",       label: "Place" },
+  { type: "product",     label: "Product" },
+  { type: "party",       label: "Party" },
+  { type: "institution", label: "Institution" },
+];
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -25,15 +45,14 @@ export default function App() {
   const setViewport = useUi((s) => s.setViewport);
   const theme = useUi((s) => s.theme);
   const showProblems = useUi((s) => s.showProblems);
+  const showRolesPanel = useUi((s) => s.showRolesPanel);
+  const toggleRolesPanel = useUi((s) => s.toggleRolesPanel);
   const toggleProblems = useUi((s) => s.toggleProblems);
   const search = useUi((s) => s.search);
   const setSearch = useUi((s) => s.setSearch);
   const openCreate = useUi((s) => s.openCreate);
   const editing = useUi((s) => s.editing);
   const timelineWidth = useUi((s) => s.timelineWidth);
-  const selectedId = useUi((s) => s.selectedId);
-  const detailWidth = useUi((s) => s.detailWidth);
-  const setDetailWidth = useUi((s) => s.setDetailWidth);
 
   const qc = useQueryClient();
   const { data: vaultInfo, isLoading: vaultLoading } = useVaultInfo();
@@ -74,20 +93,24 @@ export default function App() {
     if (result.status === "ok") qc.invalidateQueries();
   };
 
-  // Detail splitter drag
-  const dragRef = useRef<{ startX: number; startW: number } | null>(null);
-  const onSplitterDown = (e: React.PointerEvent) => {
-    dragRef.current = { startX: e.clientX, startW: detailWidth };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const onSplitterMove = (e: React.PointerEvent) => {
-    if (!dragRef.current) return;
-    setDetailWidth(dragRef.current.startW + (dragRef.current.startX - e.clientX));
-  };
-  const onSplitterUp = (e: React.PointerEvent) => {
-    dragRef.current = null;
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-  };
+  const [showKindPicker, setShowKindPicker] = useState(false);
+  const [pickerStep, setPickerStep] = useState<"kind" | "entityType">("kind");
+  const kindPickerRef = useRef<HTMLDivElement>(null);
+  const newBtnRef = useRef<HTMLButtonElement>(null);
+
+  const closeKindPicker = () => { setShowKindPicker(false); setPickerStep("kind"); };
+
+  useEffect(() => {
+    if (!showKindPicker) return;
+    const handler = (e: MouseEvent) => {
+      if (kindPickerRef.current?.contains(e.target as Node)) return;
+      if (newBtnRef.current?.contains(e.target as Node)) return;
+      closeKindPicker();
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showKindPicker]);
+
 
   if (vaultLoading) {
     return (
@@ -159,12 +182,83 @@ export default function App() {
               </div>
             )}
 
-            <button onClick={() => openCreate("event")} style={{
-              height: 28, padding: "0 12px", border: "none", borderRadius: 6,
-              background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
-            }}>
-              + New
-            </button>
+            <div style={{ position: "relative" }}>
+              <button ref={newBtnRef} onClick={() => setShowKindPicker((v) => !v)} style={{
+                height: 28, padding: "0 12px", border: "none", borderRadius: 6,
+                background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
+              }}>
+                + New
+              </button>
+              {showKindPicker && (
+                <div ref={kindPickerRef} style={{
+                  position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 200,
+                  background: "var(--surface)", border: "1px solid var(--line)",
+                  borderRadius: 10, boxShadow: "0 8px 28px var(--shadow)",
+                  padding: 6, minWidth: 172,
+                }}>
+                  {pickerStep === "kind" && KINDS.map(({ kind, label }) => (
+                    <button
+                      key={kind}
+                      onClick={() => {
+                        if (kind === "entity") { setPickerStep("entityType"); return; }
+                        closeKindPicker(); openCreate(kind);
+                      }}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 9,
+                        width: "100%", padding: "7px 10px",
+                        border: "none", borderRadius: 7,
+                        background: "transparent", cursor: "pointer",
+                        color: "var(--ink)", fontSize: 13, fontWeight: 500,
+                        fontFamily: "inherit", textAlign: "left",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                    >
+                      <NodeGlyph kind={kind} size={10} />
+                      <span style={{ color: `var(--c-${kind})`, fontWeight: 600 }}>{label}</span>
+                      {kind === "entity" && <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--ink-3)" }}>›</span>}
+                    </button>
+                  ))}
+                  {pickerStep === "entityType" && (
+                    <>
+                      <button
+                        onClick={() => setPickerStep("kind")}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 6,
+                          width: "100%", padding: "6px 10px", marginBottom: 2,
+                          border: "none", borderRadius: 7, background: "transparent",
+                          cursor: "pointer", color: "var(--ink-3)", fontSize: 12,
+                          fontFamily: "inherit", textAlign: "left",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        ‹ <NodeGlyph kind="entity" size={9} />
+                        <span style={{ color: "var(--c-entity)", fontWeight: 600 }}>Entity type</span>
+                      </button>
+                      <div style={{ height: 1, background: "var(--line)", margin: "2px 6px 4px" }} />
+                      {ENTITY_TYPES.map(({ type, label }) => (
+                        <button
+                          key={type}
+                          onClick={() => { closeKindPicker(); openCreate("entity", type); }}
+                          style={{
+                            display: "flex", alignItems: "center", gap: 9,
+                            width: "100%", padding: "7px 10px",
+                            border: "none", borderRadius: 7, background: "transparent",
+                            cursor: "pointer", color: "var(--ink)", fontSize: 13, fontWeight: 500,
+                            fontFamily: "inherit", textAlign: "left",
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                          onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
 
             <ThemeToggle />
 
@@ -184,6 +278,7 @@ export default function App() {
       <StatusBar vaultPath={vaultInfo.path} zoomLabel={zoomLabel} />
 
       {showProblems && <ProblemsPanel onClose={toggleProblems} />}
+      {showRolesPanel && <RolesPanel onClose={toggleRolesPanel} />}
       {editing && <EditModal />}
     </div>
   );

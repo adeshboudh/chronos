@@ -88,6 +88,12 @@ impl Vault {
         serde_yaml_ng::from_str(&raw).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
+    pub fn write_config(&self, cfg: &VaultConfig) -> io::Result<()> {
+        let yaml = serde_yaml_ng::to_string(cfg)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        fs::write(self.root.join(".vault/config.yaml"), yaml)
+    }
+
     /// Walk exactly the five kind directories for `*.md` (SD-5.5).
     pub fn scan(&self) -> io::Result<Vec<ScanEntry>> {
         let mut out = Vec::new();

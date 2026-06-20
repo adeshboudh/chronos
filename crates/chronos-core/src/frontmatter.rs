@@ -35,7 +35,7 @@ fn de_opt_str<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Erro
 use crate::edtf::Edtf;
 use crate::model::{
     Claim, ClaimStatus, Concept, Confidence, Document, Entity, EntityType, Event, EventDate,
-    Extras, Kind, Link, Node, Relation, RolePeriod,
+    Extras, Kind, Link, Node, Relation,
 };
 use crate::problem::{Problem, ProblemCode};
 
@@ -70,8 +70,6 @@ struct RawEvent {
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
-    entities: Vec<String>,
-    #[serde(default)]
     concepts: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
@@ -97,15 +95,6 @@ struct RawDocument {
 }
 
 #[derive(Deserialize)]
-struct RawRole {
-    role: Option<String>,
-    #[serde(default, deserialize_with = "de_opt_str")]
-    start: Option<String>,
-    #[serde(default, deserialize_with = "de_opt_str")]
-    end: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct RawEntity {
     name: Option<String>,
     #[serde(default)]
@@ -117,8 +106,6 @@ struct RawEntity {
     #[serde(default, deserialize_with = "de_opt_str")]
     death_date: Option<String>,
     #[serde(default)]
-    roles: Vec<RawRole>,
-    #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
@@ -129,6 +116,10 @@ struct RawEntity {
 #[derive(Deserialize)]
 struct RawConcept {
     name: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    date: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    end_date: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
@@ -141,6 +132,8 @@ struct RawConcept {
 struct RawClaim {
     statement: Option<String>,
     status: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_str")]
+    date: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
@@ -361,7 +354,6 @@ fn convert_event(raw: RawEvent, body: &str, ctx: &mut Ctx) -> Option<Node> {
         title,
         date,
         tags: raw.tags,
-        entities: raw.entities,
         concepts: raw.concepts,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
@@ -420,22 +412,6 @@ fn convert_entity(raw: RawEntity, body: &str, ctx: &mut Ctx) -> Option<Node> {
         None | Some("") => None,
         Some(s) => parse_edtf_field("death_date", s, ctx),
     };
-    let roles = raw
-        .roles
-        .into_iter()
-        .filter_map(|r| {
-            let role = required("role", r.role, ctx)?;
-            let start = match r.start.as_deref() {
-                None | Some("") => None,
-                Some(s) => parse_edtf_field("role start", s, ctx),
-            };
-            let end = match r.end.as_deref() {
-                None | Some("") => None,
-                Some(s) => parse_edtf_field("role end", s, ctx),
-            };
-            Some(RolePeriod { role, start, end })
-        })
-        .collect();
     Some(Node::Entity(Entity {
         id: ctx.id.to_string(),
         name,
@@ -443,7 +419,6 @@ fn convert_entity(raw: RawEntity, body: &str, ctx: &mut Ctx) -> Option<Node> {
         entity_type,
         birth_date,
         death_date,
-        roles,
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
@@ -453,9 +428,19 @@ fn convert_entity(raw: RawEntity, body: &str, ctx: &mut Ctx) -> Option<Node> {
 
 fn convert_concept(raw: RawConcept, body: &str, ctx: &mut Ctx) -> Option<Node> {
     let name = required("name", raw.name, ctx)?;
+    let date = match raw.date.as_deref() {
+        None | Some("") => None,
+        Some(s) => parse_edtf_field("date", s, ctx),
+    };
+    let end_date = match raw.end_date.as_deref() {
+        None | Some("") => None,
+        Some(s) => parse_edtf_field("end_date", s, ctx),
+    };
     Some(Node::Concept(Concept {
         id: ctx.id.to_string(),
         name,
+        date,
+        end_date,
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
@@ -478,10 +463,12 @@ fn convert_claim(raw: RawClaim, body: &str, ctx: &mut Ctx) -> Option<Node> {
             ClaimStatus::Open
         }
     };
+    let date = parse_edtf_field("date", raw.date.as_deref().unwrap_or(""), ctx);
     Some(Node::Claim(Claim {
         id: ctx.id.to_string(),
         statement,
         status,
+        date,
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
@@ -551,7 +538,6 @@ pub fn serialize_node(node: &Node) -> String {
                 }
             }
             insert_list(&mut map, "tags", &e.tags);
-            insert_list(&mut map, "entities", &e.entities);
             insert_list(&mut map, "concepts", &e.concepts);
             insert_links(&mut map, &e.links);
             insert_extras(&mut map, &e.extra);
@@ -582,30 +568,14 @@ pub fn serialize_node(node: &Node) -> String {
             if let Some(d) = &e.death_date {
                 insert_str(&mut map, "death_date", d.raw());
             }
-            if !e.roles.is_empty() {
-                let seq: Vec<Value> = e
-                    .roles
-                    .iter()
-                    .map(|r| {
-                        let mut rm = Mapping::new();
-                        insert_str(&mut rm, "role", &r.role);
-                        if let Some(s) = &r.start {
-                            insert_str(&mut rm, "start", s.raw());
-                        }
-                        if let Some(end) = &r.end {
-                            insert_str(&mut rm, "end", end.raw());
-                        }
-                        Value::Mapping(rm)
-                    })
-                    .collect();
-                map.insert(yv("roles"), Value::Sequence(seq));
-            }
             insert_list(&mut map, "tags", &e.tags);
             insert_links(&mut map, &e.links);
             insert_extras(&mut map, &e.extra);
         }
         Node::Concept(c) => {
             insert_str(&mut map, "name", &c.name);
+            if let Some(d) = &c.date { insert_str(&mut map, "date", d.raw()); }
+            if let Some(d) = &c.end_date { insert_str(&mut map, "end_date", d.raw()); }
             insert_list(&mut map, "tags", &c.tags);
             insert_links(&mut map, &c.links);
             insert_extras(&mut map, &c.extra);
@@ -616,6 +586,7 @@ pub fn serialize_node(node: &Node) -> String {
                 yv("status"),
                 serde_yaml_ng::to_value(c.status).expect("claim status serializes"),
             );
+            if let Some(d) = &c.date { insert_str(&mut map, "date", d.raw()); }
             insert_list(&mut map, "tags", &c.tags);
             insert_links(&mut map, &c.links);
             insert_extras(&mut map, &c.extra);
@@ -663,7 +634,7 @@ mod tests {
     use crate::model::{Node, Relation};
     use crate::problem::ProblemCode;
 
-    const EVENT_OK: &str = "---\nkind: event\ntitle: \"ChatGPT launch\"\ndate: 2022-11-30\ntags: [ai]\nentities: [openai]\nlinks:\n  - to: gpt-4-release\n    relation: causes\n    confidence: likely\n---\nIt shipped.\n";
+    const EVENT_OK: &str = "---\nkind: event\ntitle: \"ChatGPT launch\"\ndate: 2022-11-30\ntags: [ai]\nlinks:\n  - to: gpt-4-release\n    relation: causes\n    confidence: likely\n  - to: openai\n    relation: involves\n---\nIt shipped.\n";
 
     #[test]
     fn parse_full_event() {
@@ -679,9 +650,10 @@ mod tests {
             crate::edtf::days_from_epoch(2022, 11, 30)
         );
         assert_eq!(e.tags, vec!["ai"]);
-        assert_eq!(e.entities, vec!["openai"]);
-        assert_eq!(e.links.len(), 1);
+        assert_eq!(e.links.len(), 2);
         assert_eq!(e.links[0].relation, Relation::Causes);
+        assert_eq!(e.links[1].relation, Relation::Involves);
+        assert_eq!(e.links[1].to, "openai");
         assert_eq!(e.body, "It shipped.\n");
     }
 
@@ -840,10 +812,7 @@ mod tests {
         let (yaml, _) = split_frontmatter(&written).unwrap();
         let map: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(yaml).unwrap();
         let keys: Vec<&str> = map.iter().map(|(k, _)| k.as_str().unwrap()).collect();
-        assert_eq!(
-            keys,
-            vec!["kind", "title", "date", "tags", "entities", "links"]
-        );
+        assert_eq!(keys, vec!["kind", "title", "date", "tags", "links"]);
     }
 
     #[test]

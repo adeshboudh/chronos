@@ -119,16 +119,16 @@ export type DraftClaim = { id: string | null; statement: string;
  * Defaults to `ClaimStatus::Open` in `into_node()` when `None`, because
  * `Claim::status` is required (non-`Option`).
  */
-status: ClaimStatus | null; tags?: string[]; links?: Link[]; body?: string }
-export type DraftConcept = { id: string | null; name: string; tags?: string[]; links?: Link[]; body?: string }
+status: ClaimStatus | null; date: string | null; tags?: string[]; links?: Link[]; body?: string }
+export type DraftConcept = { id: string | null; name: string; date: string | null; end_date: string | null; tags?: string[]; links?: Link[]; body?: string }
 export type DraftDocument = { id: string | null; title: string; url?: string | null; archived_url?: string | null; file_path?: string | null; published_date?: string | null; source?: string | null; tags?: string[]; links?: Link[]; body?: string }
 export type DraftEntity = { id: string | null; name: string; aliases?: string[]; 
 /**
  * Defaults to `EntityType::Person` in `into_node()` when `None`, because
  * `Entity::entity_type` is required (non-`Option`).
  */
-entity_type: EntityType | null; birth_date: string | null; death_date: string | null; roles?: RolePeriodDraft[]; tags?: string[]; links?: Link[]; body?: string }
-export type DraftEvent = { id: string | null; title: string; date: EventDate; tags?: string[]; entities?: string[]; concepts?: string[]; links?: Link[]; body?: string }
+entity_type: EntityType | null; birth_date: string | null; death_date: string | null; tags?: string[]; links?: Link[]; body?: string }
+export type DraftEvent = { id: string | null; title: string; date: EventDate; tags?: string[]; concepts?: string[]; links?: Link[]; body?: string }
 export type EntityType = "person" | "org" | "place" | "product" | "party" | "institution"
 /**
  * §5.1 date invariant made unrepresentable-wrong by construction.
@@ -185,10 +185,6 @@ export type ResolvedLink = { other_id: string;
  * None = dangling target.
  */
 other_title: string | null; other_kind: string | null; relation: string; role: string | null; confidence: string | null; note: string | null; sources: string[] }
-/**
- * Form-shaped role period: raw EDTF strings (parsed in `into_node`).
- */
-export type RolePeriodDraft = { role: string; start: string | null; end: string | null }
 export type Severity = "error" | "warning"
 /**
  * One drawable mark. Lean by design — the timeline renders thousands, so this
@@ -196,7 +192,7 @@ export type Severity = "error" | "warning"
  */
 export type TimelineMark = { id: string; kind: string; title: string; sort_key: number; sort_key_end: number; ongoing: boolean; precision: string | null; circa: boolean; 
 /**
- * Entity slugs this mark is linked to via `entities:[]` (node_refs). Used by
+ * Entity slugs this mark is linked to via outbound `involves` links. Used by
  * the timeline Tracks view to group events under entity rows. Filled by a
  * batched lookup after the main query, not a per-row join.
  */

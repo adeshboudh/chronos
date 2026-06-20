@@ -1,7 +1,12 @@
+import { useMemo } from "react";
 import { useUi } from "../stores/ui";
 import { useListNodes } from "../api/hooks";
 import { NodeGlyph } from "./NodeGlyph";
 import type { EditingKind } from "../stores/ui";
+
+interface RoleMeta {
+  role?: string;
+}
 
 const KINDS: { kind: EditingKind; label: string }[] = [
   { kind: "event", label: "Events" },
@@ -18,10 +23,23 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
   const setView = useUi((s) => s.setView);
   const libraryKind = useUi((s) => s.libraryKind);
   const setLibraryKind = useUi((s) => s.setLibraryKind);
-
+  const showRolesPanel = useUi((s) => s.showRolesPanel);
+  const toggleRolesPanel = useUi((s) => s.toggleRolesPanel);
   const { data } = useListNodes(undefined);
   const items = data?.items ?? [];
   const countOf = (k: EditingKind) => items.filter((n) => n.kind === k).length;
+
+  const { data: entityData } = useListNodes("entity");
+  const roleCount = useMemo(() => {
+    const roles = new Set<string>();
+    for (const n of entityData?.items ?? []) {
+      const meta = n.meta as Record<string, unknown>;
+      for (const r of (meta.roles as RoleMeta[] | undefined) ?? []) {
+        if (r.role) roles.add(r.role);
+      }
+    }
+    return roles.size;
+  }, [entityData]);
 
   const width = collapsed ? 48 : 212;
 
@@ -134,6 +152,26 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
       </div>
 
       <div style={{ flex: 1 }} />
+
+      <div style={{ height: 1, background: "var(--line)", margin: "6px 8px" }} />
+
+      <div style={{ padding: "4px 6px 8px" }}>
+        <div
+          style={navRow(showRolesPanel)}
+          onClick={toggleRolesPanel}
+          title="Roles"
+        >
+          <span style={{ width: 16, textAlign: "center", fontSize: 12 }}>◈</span>
+          {!collapsed && (
+            <>
+              <span style={{ flex: 1 }}>Roles</span>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "var(--ink-3)" }}>
+                {roleCount}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
     </aside>
   );
 }

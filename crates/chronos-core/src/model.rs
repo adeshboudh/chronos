@@ -334,7 +334,6 @@ pub struct Event {
     pub title: String,
     pub date: EventDate,
     pub tags: Vec<String>,
-    pub entities: Vec<String>,
     pub concepts: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
@@ -358,16 +357,6 @@ pub struct Document {
     pub extra: Extras,
 }
 
-/// A role / position period held by an entity (e.g. "Prime Minister" 1947–1964).
-/// Stored inline on the entity so its lifespan clip can render role bands without
-/// separate Event nodes. `end = None` = ongoing.
-#[derive(Debug, Clone, PartialEq, specta::Type)]
-pub struct RolePeriod {
-    pub role: String,
-    pub start: Option<Edtf>,
-    pub end: Option<Edtf>,
-}
-
 #[derive(Debug, Clone, PartialEq, specta::Type)]
 pub struct Entity {
     pub id: String,
@@ -376,7 +365,6 @@ pub struct Entity {
     pub entity_type: EntityType,
     pub birth_date: Option<Edtf>,
     pub death_date: Option<Edtf>,
-    pub roles: Vec<RolePeriod>,
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
@@ -388,6 +376,8 @@ pub struct Entity {
 pub struct Concept {
     pub id: String,
     pub name: String,
+    pub date: Option<Edtf>,
+    pub end_date: Option<Edtf>,
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
@@ -400,6 +390,7 @@ pub struct Claim {
     pub id: String,
     pub statement: String,
     pub status: ClaimStatus,
+    pub date: Option<Edtf>,
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
@@ -489,8 +480,6 @@ pub struct DraftEvent {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
-    pub entities: Vec<Slug>,
-    #[serde(default)]
     pub concepts: Vec<Slug>,
     #[serde(default)]
     pub links: Vec<Link>,
@@ -526,14 +515,6 @@ pub struct DraftDocument {
     pub extra: Extras,
 }
 
-/// Form-shaped role period: raw EDTF strings (parsed in `into_node`).
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct RolePeriodDraft {
-    pub role: String,
-    pub start: Option<String>,
-    pub end: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct DraftEntity {
     pub id: Option<Slug>,
@@ -545,8 +526,6 @@ pub struct DraftEntity {
     pub entity_type: Option<EntityType>,
     pub birth_date: Option<String>,
     pub death_date: Option<String>,
-    #[serde(default)]
-    pub roles: Vec<RolePeriodDraft>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -562,6 +541,8 @@ pub struct DraftEntity {
 pub struct DraftConcept {
     pub id: Option<Slug>,
     pub name: String,
+    pub date: Option<String>,
+    pub end_date: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -580,6 +561,7 @@ pub struct DraftClaim {
     /// Defaults to `ClaimStatus::Open` in `into_node()` when `None`, because
     /// `Claim::status` is required (non-`Option`).
     pub status: Option<ClaimStatus>,
+    pub date: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -642,7 +624,6 @@ impl Draft {
                 title: d.title,
                 date: d.date,
                 tags: d.tags,
-                entities: d.entities,
                 concepts: d.concepts,
                 links: d.links,
                 body: d.body,
@@ -668,15 +649,6 @@ impl Draft {
                 entity_type: d.entity_type.unwrap_or(EntityType::Person),
                 birth_date: d.birth_date.as_deref().and_then(|s| Edtf::parse(s).ok()),
                 death_date: d.death_date.as_deref().and_then(|s| Edtf::parse(s).ok()),
-                roles: d
-                    .roles
-                    .into_iter()
-                    .map(|r| RolePeriod {
-                        role: r.role,
-                        start: r.start.as_deref().and_then(|s| Edtf::parse(s).ok()),
-                        end: r.end.as_deref().and_then(|s| Edtf::parse(s).ok()),
-                    })
-                    .collect(),
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
@@ -685,6 +657,8 @@ impl Draft {
             Draft::Concept(d) => Node::Concept(Concept {
                 id,
                 name: d.name,
+                date: d.date.as_deref().and_then(|s| Edtf::parse(s).ok()),
+                end_date: d.end_date.as_deref().and_then(|s| Edtf::parse(s).ok()),
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
@@ -694,6 +668,7 @@ impl Draft {
                 id,
                 statement: d.statement,
                 status: d.status.unwrap_or(ClaimStatus::Open),
+                date: d.date.as_deref().and_then(|s| Edtf::parse(s).ok()),
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
@@ -817,7 +792,7 @@ mod tests {
 
     #[test]
     fn node_accessors() {
-        let n = Node::Concept(Concept {
+        let n = Node::Concept(Concept { date: None, end_date: None,
             id: "transformer-architecture".into(),
             name: "Transformer architecture".into(),
             tags: vec!["ai".into()],
@@ -832,7 +807,7 @@ mod tests {
 
     #[test]
     fn node_tags_accessor() {
-        let n = Node::Concept(Concept {
+        let n = Node::Concept(Concept { date: None, end_date: None,
             id: "x".into(),
             name: "X".into(),
             tags: vec!["ai".into(), "history".into()],
@@ -860,7 +835,6 @@ mod tests {
             title: "Fall of Rome".into(),
             date: EventDate::Point(Edtf::parse("0476").unwrap()),
             tags: vec!["antiquity".into()],
-            entities: vec![],
             concepts: vec![],
             links: vec![],
             body: "body text".into(),
@@ -881,7 +855,6 @@ mod tests {
             title: "T".into(),
             date: EventDate::Point(Edtf::parse("2000").unwrap()),
             tags: vec![],
-            entities: vec![],
             concepts: vec![],
             links: vec![],
             body: String::new(),
@@ -900,7 +873,6 @@ mod tests {
             aliases: vec![],
             birth_date: None,
             death_date: None,
-            roles: vec![],
             tags: vec![],
             links: vec![],
             body: String::new(),
@@ -911,7 +883,7 @@ mod tests {
 
     #[test]
     fn draft_slug_source_uses_statement_for_claim() {
-        let d = Draft::Claim(DraftClaim {
+        let d = Draft::Claim(DraftClaim { date: None,
             id: None,
             statement: "Rome fell due to overextension".into(),
             status: None,

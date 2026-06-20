@@ -126,14 +126,12 @@ pub(crate) fn write_file_rows(
     }
 
     if let Node::Event(e) = node {
-        for (field, refs) in [("entities", &e.entities), ("concepts", &e.concepts)] {
-            for r in refs {
-                conn.execute(
-                    "INSERT OR IGNORE INTO node_refs(node_id, ref_id, ref_field)
-                     VALUES(?1, ?2, ?3)",
-                    params![node.id(), r, field],
-                )?;
-            }
+        for r in &e.concepts {
+            conn.execute(
+                "INSERT OR IGNORE INTO node_refs(node_id, ref_id, ref_field)
+                 VALUES(?1, ?2, 'concepts')",
+                params![node.id(), r],
+            )?;
         }
     }
 
@@ -168,6 +166,54 @@ fn date_columns(
     Option<&'static str>,
     bool,
 ) {
+    if let Node::Concept(c) = node {
+        return match &c.date {
+            None => (None, None, None, false, None, false),
+            Some(d) => {
+                let circa = d.circa() || c.end_date.as_ref().is_some_and(|e| e.circa());
+                match &c.end_date {
+                    // bounded era: date → end_date
+                    Some(e) => (
+                        Some(format!("{}/{}", d.raw(), e.raw())),
+                        Some(d.span_start()),
+                        Some(e.span_end()),
+                        false,
+                        Some(d.precision().as_str()),
+                        circa,
+                    ),
+                    // open era: date → present
+                    None => (
+                        Some(d.raw().to_string()),
+                        Some(d.span_start()),
+                        Some(d.span_end()),
+                        true,
+                        Some(d.precision().as_str()),
+                        circa,
+                    ),
+                }
+            }
+        };
+    }
+    if let Node::Claim(c) = node {
+        return match &c.date {
+            Some(d) => (Some(d.raw().to_string()), Some(d.span_start()), Some(d.span_end()), false, Some(d.precision().as_str()), d.circa()),
+            None => (None, None, None, false, None, false),
+        };
+    }
+    // Documents use published_date as their timeline anchor.
+    if let Node::Document(d) = node {
+        return match &d.published_date {
+            Some(pub_date) => (
+                Some(pub_date.raw().to_string()),
+                Some(pub_date.span_start()),
+                Some(pub_date.span_end()),
+                false,
+                Some(pub_date.precision().as_str()),
+                pub_date.circa(),
+            ),
+            None => (None, None, None, false, None, false),
+        };
+    }
     let Node::Event(e) = node else {
         return (None, None, None, false, None, false);
     };
@@ -205,7 +251,11 @@ fn date_columns(
 /// Kind-specific JSON for the nodes.meta column (SD-6.2).
 fn meta_json(node: &Node) -> serde_json::Value {
     match node {
-        Node::Event(_) | Node::Concept(_) => serde_json::json!({}),
+        Node::Event(_) => serde_json::json!({}),
+        Node::Concept(c) => serde_json::json!({
+            "date": c.date.as_ref().map(|d| d.raw()),
+            "end_date": c.end_date.as_ref().map(|d| d.raw()),
+        }),
         Node::Document(d) => serde_json::json!({
             "url": d.url,
             "archived_url": d.archived_url,
@@ -221,17 +271,66 @@ fn meta_json(node: &Node) -> serde_json::Value {
             "birth_sort_key": en.birth_date.as_ref().map(|e| e.span_start()),
             "death_date_raw": en.death_date.as_ref().map(|e| e.raw()),
             "death_sort_key": en.death_date.as_ref().map(|e| e.span_start()),
-            "roles": en.roles.iter().map(|r| serde_json::json!({
-                "role": r.role,
-                "start_raw": r.start.as_ref().map(|e| e.raw()),
-                "start_sort_key": r.start.as_ref().map(|e| e.span_start()),
-                "end_raw": r.end.as_ref().map(|e| e.raw()),
-                "end_sort_key": r.end.as_ref().map(|e| e.span_start()),
-                "ongoing": r.start.is_some() && r.end.is_none(),
-            })).collect::<Vec<_>>(),
+            // Filled in by `recompute_entity_roles` after all files are indexed —
+            // role periods are derived from `involves` links on event nodes, not
+            // authored on the entity itself (single source of truth, no drift).
+            "roles": Vec::<serde_json::Value>::new(),
         }),
         Node::Claim(c) => serde_json::json!({ "status": c.status.as_str() }),
     }
+}
+
+/// Derive each entity's role periods from incoming `involves` links (with a
+/// `role` set) on event nodes, and patch them into `nodes.meta`. Events are the
+/// single source of truth for role tenure — entities no longer author `roles:`
+/// in frontmatter, so there is exactly one place a role period's dates live.
+pub(crate) fn recompute_entity_roles(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let mut by_entity: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT l.to_id, l.role, n.sort_key, n.sort_key_end, n.ongoing
+             FROM links l
+             JOIN nodes n ON n.id = l.from_id
+             JOIN nodes en ON en.id = l.to_id
+             WHERE l.relation = 'involves' AND l.role IS NOT NULL AND en.kind = 'entity'",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (to_id, role, start_key, end_key, ongoing) = row?;
+            by_entity.entry(to_id).or_default().push(serde_json::json!({
+                "role": role,
+                "start_sort_key": start_key,
+                "end_sort_key": end_key,
+                "ongoing": ongoing != 0,
+            }));
+        }
+    }
+    for (entity_id, mut roles) in by_entity {
+        roles.sort_by_key(|r| r.get("start_sort_key").and_then(|v| v.as_i64()).unwrap_or(i64::MAX));
+        let meta_text: String = conn.query_row(
+            "SELECT meta FROM nodes WHERE id = ?1",
+            [&entity_id],
+            |r| r.get(0),
+        )?;
+        let mut meta: serde_json::Value =
+            serde_json::from_str(&meta_text).unwrap_or_else(|_| serde_json::json!({}));
+        if let Some(obj) = meta.as_object_mut() {
+            obj.insert("roles".to_string(), serde_json::Value::Array(roles));
+        }
+        conn.execute(
+            "UPDATE nodes SET meta = ?1 WHERE id = ?2",
+            params![meta.to_string(), entity_id],
+        )?;
+    }
+    Ok(())
 }
 
 fn duplicate_ids(entries: &[ScanEntry]) -> HashSet<String> {
@@ -293,6 +392,7 @@ impl crate::schema::Index {
             }
         }
         revalidate_cross(&tx, vault)?;
+        recompute_entity_roles(&tx)?;
         let now = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -396,6 +496,7 @@ impl crate::schema::Index {
         }
 
         revalidate_cross(&tx, vault)?;
+        recompute_entity_roles(&tx)?;
         let problem_count: usize =
             tx.query_row("SELECT COUNT(*) FROM problems", [], |r| r.get(0))?;
         tx.commit()?;
@@ -708,7 +809,7 @@ mod tests {
 
     #[test]
     fn links_refs_and_fts_rows() {
-        let y = "---\nkind: event\ntitle: T\ndate: 1962\nentities: [openai]\nconcepts: [scaling]\nlinks:\n  - to: other\n    relation: causes\n    confidence: likely\n    sources: [paper]\n---\nSearchable body.\n";
+        let y = "---\nkind: event\ntitle: T\ndate: 1962\nconcepts: [scaling]\nlinks:\n  - to: other\n    relation: causes\n    confidence: likely\n    sources: [paper]\n  - to: openai\n    relation: involves\n---\nSearchable body.\n";
         let index = index_one(y, "t", "events/t.md");
         let (to, rel, conf, sources): (String, String, String, String) = index
             .conn
@@ -732,7 +833,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(refs, 2);
+        assert_eq!(refs, 1); // concepts only — entities are derived from involves links, not node_refs
 
         let hit: String = index
             .conn
@@ -840,7 +941,7 @@ mod tests {
     fn cross_pass_flags_dangling_targets_sources_and_refs() {
         let (_dir, vault) = crate::testutil::vault_with(&[(
             "events/t.md",
-            "---\nkind: event\ntitle: T\ndate: 1962\nentities: [ghost-entity]\nlinks:\n  - to: ghost-event\n    relation: causes\n    sources: [ghost-doc]\n---\n",
+            "---\nkind: event\ntitle: T\ndate: 1962\nlinks:\n  - to: ghost-event\n    relation: causes\n    sources: [ghost-doc]\n  - to: ghost-entity\n    relation: involves\n---\n",
         )]);
         let index = Index::open_in_memory().unwrap();
         write_file_rows(
@@ -857,7 +958,7 @@ mod tests {
         assert_eq!(
             codes(&index),
             vec!["E_LINK_DANGLING", "E_LINK_DANGLING", "E_LINK_DANGLING"],
-            "link target + source + entity ref all dangle"
+            "link target + source + involves-entity target all dangle"
         );
         let sev: String = index
             .conn
@@ -995,7 +1096,7 @@ mod tests {
             ),
             (
                 "events/launch.md",
-                "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nentities: [openai]\n---\n",
+                "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nlinks:\n  - to: openai\n    relation: involves\n---\n",
             ),
             (
                 "entities/openai.md",
@@ -1131,7 +1232,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(title, "Great Pyramid");
-        // launch's entities: [openai] now dangles — cross pass reran
+        // launch's involves link to openai now dangles — cross pass reran
         let dangle: i64 = index
             .conn
             .query_row(

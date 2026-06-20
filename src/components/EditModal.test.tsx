@@ -23,7 +23,7 @@ describe("EditModal", () => {
     expect(screen.getByText("New node")).toBeTruthy();
   });
 
-  it("shows kind selector buttons for all 5 kinds", () => {
+  it("shows all 5 kind labels (badge + link filter tabs)", () => {
     resetStore();
     render(
       <Wrapper>
@@ -31,19 +31,17 @@ describe("EditModal", () => {
       </Wrapper>,
     );
     for (const label of ["Event", "Document", "Entity", "Concept", "Claim"]) {
-      expect(screen.getByText(label)).toBeTruthy();
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
   });
 
-  it("clicking Document kind switches the form", () => {
-    resetStore();
+  it("opening as document kind shows URL field", () => {
+    useUi.setState({ editing: { kind: "document", editingId: null }, selectedId: null });
     render(
       <Wrapper>
         <EditModal />
       </Wrapper>,
     );
-    fireEvent.click(screen.getByText("Document"));
-    // Document form shows URL field
     expect(screen.getByPlaceholderText(/https/i)).toBeTruthy();
   });
 

@@ -4,7 +4,7 @@ import { persist } from "zustand/middleware";
 export type View = "library" | "timeline";
 export type TimelineMode = "stream" | "tracks";
 export type EditingKind = "event" | "document" | "entity" | "concept" | "claim";
-export type EditingState = { kind: EditingKind; editingId: string | null } | null;
+export type EditingState = { kind: EditingKind; editingId: string | null; entityType?: string } | null;
 
 /** Logical timeline viewport (SD-8.1). Width/height are measured by the component each frame. */
 export interface ViewportState {
@@ -35,7 +35,7 @@ interface UiState {
   select: (id: string | null) => void;
   setViewport: (vp: ViewportState) => void;
   setTimelineWidth: (w: number) => void;
-  openCreate: (kind: EditingKind) => void;
+  openCreate: (kind: EditingKind, entityType?: string) => void;
   openEdit: (kind: EditingKind, id: string) => void;
   closeEditing: () => void;
   toggleTheme: () => void;
@@ -46,6 +46,9 @@ interface UiState {
   setLibraryKind: (k: EditingKind | null) => void;
   chipLaneOverrides: Record<string, number>;
   setChipLaneOverride: (id: string, lane: number) => void;
+
+  showRolesPanel: boolean;
+  toggleRolesPanel: () => void;
 }
 
 export const useUi = create<UiState>()(persist((set) => ({
@@ -62,13 +65,14 @@ export const useUi = create<UiState>()(persist((set) => ({
   detailWidth: 384,
   libraryKind: null,
   chipLaneOverrides: {},
+  showRolesPanel: false,
 
   setView: (view) => set({ view }),
   setTimelineMode: (timelineMode) => set({ timelineMode }),
   select: (id) => set({ selectedId: id, editing: null }),
   setViewport: (viewport) => set({ viewport }),
   setTimelineWidth: (timelineWidth) => set({ timelineWidth }),
-  openCreate: (kind) => set({ editing: { kind, editingId: null } }),
+  openCreate: (kind, entityType) => set({ editing: { kind, editingId: null, entityType } }),
   openEdit: (kind, id) => set({ editing: { kind, editingId: id }, selectedId: id }),
   closeEditing: () => set({ editing: null }),
   toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
@@ -78,6 +82,7 @@ export const useUi = create<UiState>()(persist((set) => ({
   setDetailWidth: (detailWidth) => set({ detailWidth: Math.max(280, Math.min(detailWidth, 640)) }),
   setLibraryKind: (libraryKind) => set({ libraryKind, view: "library" }),
   setChipLaneOverride: (id, lane) => set((s) => ({ chipLaneOverrides: { ...s.chipLaneOverrides, [id]: lane } })),
+  toggleRolesPanel: () => set((s) => ({ showRolesPanel: !s.showRolesPanel })),
 }), {
   name: "chronos-ui-layout",
   partialize: (s) => ({ chipLaneOverrides: s.chipLaneOverrides }),

@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="darkreader-lock">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0}
+input,textarea,button{font-family:inherit}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</helmet>
+<div ref="{{ rootRef }}" style="height:100vh;width:100vw;display:flex;flex-direction:column;overflow:hidden;background:var(--bg,#f6f4ef);color:var(--ink,#2a241c);font-family:'Space Grotesk',system-ui,sans-serif;font-size:14px;-webkit-font-smoothing:antialiased;">
+
+  <header style="height:54px;flex:none;display:flex;align-items:center;gap:18px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface);z-index:20;">
+    <div style="display:flex;align-items:center;gap:9px;flex:none;">
+      <div style="width:10px;height:10px;background:var(--accent);transform:rotate(45deg);border-radius:2px;"></div>
+      <span style="font-weight:700;font-size:16px;letter-spacing:-0.02em;">Chronos</span>
+      <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--ink-3);padding:3px 8px;border:1px solid var(--line);border-radius:6px;margin-left:2px;">{{ vaultName }}</span>
+    </div>
+    <div style="display:flex;background:var(--surface-2);border-radius:8px;padding:3px;gap:2px;flex:none;">
+      <button onClick="{{ onTimeline }}" style="{{ tlBtnStyle }}">Timeline</button>
+      <button onClick="{{ onLibraryV }}" style="{{ libBtnStyle }}">Library</button>
+    </div>
+    <div style="flex:1;max-width:440px;position:relative;display:flex;align-items:center;">
+      <span style="position:absolute;left:12px;width:12px;height:12px;border:2px solid var(--ink-3);border-radius:50%;pointer-events:none;"></span>
+      <span style="position:absolute;left:21px;top:21px;width:6px;height:2px;background:var(--ink-3);transform:rotate(45deg);pointer-events:none;"></span>
+      <input value="{{ search }}" onInput="{{ onSearch }}" placeholder="Search nodes, claims, sources…" style="width:100%;height:36px;padding:0 12px 0 32px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font-size:13px;outline:none;" />
+    </div>
+    <div style="flex:1;"></div>
+    <sc-if value="{{ isTimeline }}" hint-placeholder-val="{{ true }}">
+      <div style="display:flex;gap:5px;align-items:center;margin-right:4px;">
+        <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--ink-3);margin-right:4px;">{{ zoomLabel }}</span>
+        <button onClick="{{ zoomOut }}" style="{{ iconBtn }}">–</button>
+        <button onClick="{{ fitAll }}" style="{{ iconBtn }}">Fit</button>
+        <button onClick="{{ zoomIn }}" style="{{ iconBtn }}">+</button>
+      </div>
+    </sc-if>
+    <button onClick="{{ onToggleProblems }}" style="{{ problemsBtn }}">
+      <span style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--c-claim);display:inline-block;"></span>
+      Problems
+      <sc-if value="{{ hasProblems }}" hint-placeholder-val="{{ true }}"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;background:var(--c-claim);color:#fff;border-radius:9px;padding:1px 7px;font-weight:600;">{{ problemCount }}</span></sc-if>
+    </button>
+    <button onClick="{{ onNew }}" style="height:34px;padding:0 14px;border:none;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px;">+ New node</button>
+    <button onClick="{{ onToggleTheme }}" style="{{ iconBtn }}">{{ themeLabel }}</button>
+  </header>
+
+  <div style="flex:1;display:flex;min-height:0;">
+    <main data-screen-label="{{ screenLabel }}" style="flex:1;position:relative;min-width:0;background:var(--bg);">
+
+      <sc-if value="{{ isTimeline }}" hint-placeholder-val="{{ true }}">
+        <div ref="{{ canvasRef }}" style="position:absolute;inset:0;overflow:hidden;cursor:grab;user-select:none;touch-action:none;">
+          <sc-for list="{{ ticks }}" as="t" hint-placeholder-count="8">
+            <div style="display:contents"><div style="{{ t.lineStyle }}"></div><div style="{{ t.labelStyle }}">{{ t.label }}</div></div>
+          </sc-for>
+          <div style="{{ axisStyle }}"></div>
+          <div style="{{ axisCapStyle }}">below — events &amp; sources</div>
+          <div style="{{ axisCapTopStyle }}">above — concepts &amp; claims</div>
+          <sc-for list="{{ eraBands }}" as="b" hint-placeholder-count="3">
+            <div data-chip="1" onClick="{{ b.onClick }}" style="{{ b.style }}"><span style="{{ b.dotStyle }}"></span><span style="overflow:hidden;text-overflow:ellipsis;">{{ b.title }}</span></div>
+          </sc-for>
+          <sc-for list="{{ claimMarks }}" as="c" hint-placeholder-count="4">
+            <div data-chip="1" onClick="{{ c.onClick }}" title="{{ c.title }}" style="{{ c.style }}"></div>
+          </sc-for>
+          <sc-if value="{{ showEdges }}" hint-placeholder-val="{{ true }}">{{ edgesEl }}</sc-if>
+          <sc-if value="{{ showClusters }}" hint-placeholder-val="{{ false }}">
+            <sc-for list="{{ clusters }}" as="cl" hint-placeholder-count="5">
+              <div data-chip="1" onClick="{{ cl.onClick }}" style="{{ cl.style }}">{{ cl.count }}<span style="{{ cl.labelStyle }}">{{ cl.decade }}</span></div>
+            </sc-for>
+          </sc-if>
+          <sc-if value="{{ showChips }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ chips }}" as="c" hint-placeholder-count="10">
+              <div style="display:contents">
+                <div style="{{ c.connectorStyle }}"></div>
+                <div style="{{ c.dotStyle }}"></div>
+                <div data-chip="1" onClick="{{ c.onClick }}" style="{{ c.style }}">
+                  <span style="{{ c.glyphStyle }}"></span>
+                  <div style="min-width:0;flex:1;display:flex;flex-direction:column;justify-content:center;gap:1px;">
+                    <div style="font-size:12px;font-weight:600;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);">{{ c.title }}</div>
+                    <div style="font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ c.dateText }}</div>
+                  </div>
+                </div>
+              </div>
+            </sc-for>
+          </sc-if>
+          <div style="position:absolute;left:14px;bottom:12px;font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--ink-3);letter-spacing:0.04em;pointer-events:none;opacity:0.8;">{{ panHint }}</div>
+          <sc-if value="{{ devMode }}" hint-placeholder-val="{{ true }}">
+            <div ref="{{ fpsRef }}" style="position:absolute;right:12px;bottom:12px;font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--ink-3);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px;pointer-events:none;">60 fps</div>
+          </sc-if>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isLibrary }}" hint-placeholder-val="{{ false }}">
+        <div style="position:absolute;inset:0;display:flex;flex-direction:column;">
+          <div style="flex:none;display:flex;align-items:center;gap:8px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap;">
+            <sc-for list="{{ filterChips }}" as="f" hint-placeholder-count="6">
+              <button onClick="{{ f.onClick }}" style="{{ f.style }}"><span style="{{ f.dotStyle }}"></span>{{ f.label }}<span style="font-family:'JetBrains Mono',monospace;font-size:11px;opacity:0.65;">{{ f.count }}</span></button>
+            </sc-for>
+            <div style="flex:1;"></div>
+            <span style="font-size:12px;color:var(--ink-3);">Sort</span>
+            <div style="display:flex;background:var(--surface-2);border-radius:8px;padding:3px;gap:2px;">
+              <sc-for list="{{ sortOptions }}" as="s" hint-placeholder-count="3"><button onClick="{{ s.onClick }}" style="{{ s.style }}">{{ s.label }}</button></sc-for>
+            </div>
+          </div>
+          <div style="flex:1;overflow:auto;padding:18px 20px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;">
+              <sc-for list="{{ libItems }}" as="n" hint-placeholder-count="9">
+                <div onClick="{{ n.onClick }}" style="{{ n.style }}">
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                    <span style="{{ n.glyphStyle }}"></span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:{{ n.color }};font-weight:600;">{{ n.kindLabel }}</span>
+                    <div style="flex:1;"></div>
+                    <sc-if value="{{ n.hasProblem }}" hint-placeholder-val="{{ false }}"><span style="width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:8px solid var(--c-claim);"></span></sc-if>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--ink-3);">{{ n.dateText }}</span>
+                  </div>
+                  <div style="font-size:14px;font-weight:600;line-height:1.3;color:var(--ink);margin-bottom:5px;">{{ n.title }}</div>
+                  <div style="font-size:12px;color:var(--ink-2);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{{ n.excerpt }}</div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+    </main>
+
+    <sc-if value="{{ showDetail }}" hint-placeholder-val="{{ false }}">
+      <aside style="width:384px;flex:none;border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-height:0;z-index:10;">
+        <div style="flex:none;display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);">
+          <span style="{{ selKindGlyph }}"></span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:{{ selColor }};font-weight:600;">{{ selKindLabel }}</span>
+          <div style="flex:1;"></div>
+          <button onClick="{{ onEditSel }}" style="{{ ghostBtn }}">Edit</button>
+          <button onClick="{{ onCloseDetail }}" style="{{ iconBtnSm }}">✕</button>
+        </div>
+        <div style="flex:1;overflow:auto;padding:18px 16px;">
+          <input value="{{ selTitle }}" onInput="{{ onInlineTitle }}" style="width:100%;font-size:20px;font-weight:700;letter-spacing:-0.01em;line-height:1.25;color:var(--ink);background:transparent;border:none;border-radius:6px;padding:2px 4px;margin:-2px -4px 8px;outline:none;font-family:inherit;" />
+          <sc-if value="{{ selHasDate }}" hint-placeholder-val="{{ true }}">
+            <div style="display:inline-flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink-2);background:var(--surface-2);border:1px solid var(--line);border-radius:7px;padding:4px 9px;margin-bottom:14px;">{{ selDateText }}<sc-if value="{{ selFuzzy }}" hint-placeholder-val="{{ false }}"><span style="font-size:10px;color:var(--ink-3);text-transform:uppercase;letter-spacing:0.05em;">approx</span></sc-if></div>
+          </sc-if>
+          <sc-if value="{{ selIsClaim }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+              <span style="font-size:11px;color:var(--ink-3);text-transform:uppercase;letter-spacing:0.06em;">Confidence</span>
+              <span style="{{ selConfStyle }}">{{ selConfLabel }}</span>
+            </div>
+          </sc-if>
+          <sc-if value="{{ selHasProblem }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex;gap:9px;align-items:flex-start;background:var(--c-claim-bg);border:1px solid var(--c-claim);border-radius:9px;padding:10px 12px;margin-bottom:16px;">
+              <span style="flex:none;margin-top:2px;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid var(--c-claim);"></span>
+              <div style="font-size:12px;line-height:1.45;color:var(--ink);">
+                <sc-for list="{{ selProblems }}" as="p" hint-placeholder-count="1"><div>{{ p.msg }}</div></sc-for>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ selHasDesc }}" hint-placeholder-val="{{ true }}">
+            <div style="font-size:13px;color:var(--ink-2);margin-bottom:18px;">{{ descNodes }}</div>
+          </sc-if>
+          <sc-if value="{{ selHasLinks }}" hint-placeholder-val="{{ true }}">
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:var(--ink-3);font-weight:600;margin-bottom:10px;">Typed links</div>
+            <sc-for list="{{ linkGroups }}" as="g" hint-placeholder-count="3">
+              <div style="margin-bottom:12px;">
+                <div style="font-size:12px;font-weight:600;color:{{ g.color }};margin-bottom:5px;font-family:'JetBrains Mono',monospace;">{{ g.label }}</div>
+                <sc-for list="{{ g.items }}" as="i" hint-placeholder-count="2">
+                  <div onClick="{{ i.onClick }}" style="{{ i.style }}">
+                    <span style="{{ i.glyphStyle }}"></span>
+                    <span style="flex:1;font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i.title }}</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--ink-3);text-transform:uppercase;">{{ i.kindLabel }}</span>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-for>
+          </sc-if>
+          <sc-if value="{{ selHasDocs }}" hint-placeholder-val="{{ false }}">
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:var(--ink-3);font-weight:600;margin:6px 0 10px;">Attached documents</div>
+            <sc-for list="{{ attachedDocs }}" as="d" hint-placeholder-count="1">
+              <div onClick="{{ d.onClick }}" style="{{ d.style }}"><span style="{{ d.glyphStyle }}"></span><span style="flex:1;font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ d.title }}</span></div>
+            </sc-for>
+          </sc-if>
+          <sc-if value="{{ selHasTags }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:14px;">
+              <sc-for list="{{ selTags }}" as="t" hint-placeholder-count="2"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--ink-2);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:3px 8px;">#{{ t.t }}</span></sc-for>
+            </div>
+          </sc-if>
+        </div>
+        <div style="flex:none;display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line);">
+          <button onClick="{{ onEditSel }}" style="flex:1;height:36px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);font-weight:600;font-size:13px;cursor:pointer;">Edit node</button>
+          <button onClick="{{ onDeleteSel }}" style="height:36px;padding:0 14px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--c-claim);font-weight:600;font-size:13px;cursor:pointer;">Delete</button>
+        </div>
+      </aside>
+    </sc-if>
+  </div>
+
+  <sc-if value="{{ showProblems }}" hint-placeholder-val="{{ false }}">
+    <div style="flex:none;height:210px;border-top:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;z-index:15;">
+      <div style="flex:none;display:flex;align-items:center;gap:8px;padding:11px 18px;border-bottom:1px solid var(--line);">
+        <span style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--c-claim);"></span>
+        <span style="font-weight:700;font-size:13px;">Problems</span>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--ink-3);">{{ problemCount }} issues</span>
+        <div style="flex:1;"></div>
+        <button onClick="{{ onToggleProblems }}" style="{{ iconBtnSm }}">✕</button>
+      </div>
+      <div style="flex:1;overflow:auto;padding:8px 12px;">
+        <sc-for list="{{ problems }}" as="p" hint-placeholder-count="2">
+          <div onClick="{{ p.onClick }}" style="display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent;" style-hover="background:var(--surface-2);border-color:var(--line);">
+            <span style="width:0;height:0;flex:none;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--c-claim);"></span>
+            <span style="font-size:13px;font-weight:600;color:var(--ink);min-width:200px;">{{ p.nodeTitle }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;text-transform:uppercase;color:var(--ink-3);">{{ p.kindLabel }}</span>
+            <span style="font-size:12px;color:var(--ink-2);">{{ p.msg }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ isEditing }}" hint-placeholder-val="{{ false }}">
+    <div onClick="{{ onEdBackdrop }}" style="position:fixed;inset:0;background:oklch(0.15 0.02 270 / 0.45);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:60;padding:24px;">
+      <div onClick="{{ stop }}" style="width:620px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 70px var(--shadow);overflow:hidden;">
+        <div style="flex:none;display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line);">
+          <span style="font-weight:700;font-size:16px;letter-spacing:-0.01em;">{{ edHeading }}</span>
+          <div style="flex:1;"></div>
+          <button onClick="{{ onEdCancel }}" style="{{ iconBtnSm }}">✕</button>
+        </div>
+        <div style="flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:18px;">
+          <div>
+            <div style="{{ edLabelStyle }}">Node kind</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <sc-for list="{{ edKindOptions }}" as="k" hint-placeholder-count="5"><button onClick="{{ k.onClick }}" style="{{ k.style }}"><span style="{{ k.dotStyle }}"></span>{{ k.label }}</button></sc-for>
+            </div>
+          </div>
+          <div>
+            <div style="{{ edLabelStyle }}">{{ edTitleLabel }}</div>
+            <input value="{{ edTitle }}" onInput="{{ onEdTitle }}" placeholder="{{ edTitlePlaceholder }}" style="{{ edInputStyle }}" />
+          </div>
+          <sc-if value="{{ edShowDate }}" hint-placeholder-val="{{ true }}">
+            <div>
+              <div style="{{ edLabelStyle }}">Date</div>
+              <input value="{{ edDateText }}" onInput="{{ onEdDate }}" placeholder="{{ edDatePlaceholder }}" style="{{ edInputStyle }}" />
+              <div style="display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
+                <sc-if value="{{ edHasDatePreview }}" hint-placeholder-val="{{ false }}"><span style="{{ edPreviewStyle }}">{{ edPreviewText }}</span></sc-if>
+                <sc-if value="{{ edShowApprox }}" hint-placeholder-val="{{ false }}"><button onClick="{{ onToggleApprox }}" style="{{ edApproxStyle }}"><span style="{{ edApproxBox }}"></span>Approximate / fuzzy</button></sc-if>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ edShowConfidence }}" hint-placeholder-val="{{ false }}">
+            <div><div style="{{ edLabelStyle }}">Confidence</div><div style="display:flex;gap:6px;flex-wrap:wrap;"><sc-for list="{{ edConfOptions }}" as="c" hint-placeholder-count="4"><button onClick="{{ c.onClick }}" style="{{ c.style }}">{{ c.label }}</button></sc-for></div></div>
+          </sc-if>
+          <sc-if value="{{ edShowEntity }}" hint-placeholder-val="{{ false }}">
+            <div><div style="{{ edLabelStyle }}">Entity type</div><div style="display:flex;gap:6px;"><sc-for list="{{ edEntityOptions }}" as="c" hint-placeholder-count="3"><button onClick="{{ c.onClick }}" style="{{ c.style }}">{{ c.label }}</button></sc-for></div></div>
+          </sc-if>
+          <sc-if value="{{ edShowUrl }}" hint-placeholder-val="{{ false }}">
+            <div><div style="{{ edLabelStyle }}">Source file or URL</div><input value="{{ edUrl }}" onInput="{{ onEdUrl }}" placeholder="https://…  or  drop a file path" style="{{ edInputStyle }}" /></div>
+          </sc-if>
+          <div>
+            <div style="{{ edLabelStyle }}">Description <span style="text-transform:none;letter-spacing:0;color:var(--ink-3);font-weight:400;">· markdown</span></div>
+            <textarea value="{{ edDesc }}" onInput="{{ onEdDesc }}" placeholder="Notes, context, **emphasis**, `terms`…" style="{{ edInputStyle }};height:84px;resize:vertical;line-height:1.5;padding-top:9px;"></textarea>
+          </div>
+          <div>
+            <div style="{{ edLabelStyle }}">Tags <span style="text-transform:none;letter-spacing:0;color:var(--ink-3);font-weight:400;">· comma separated</span></div>
+            <input value="{{ edTags }}" onInput="{{ onEdTags }}" placeholder="summit, treaty, nuclear" style="{{ edInputStyle }}" />
+          </div>
+          <div style="border-top:1px solid var(--line);padding-top:16px;">
+            <div style="{{ edLabelStyle }}">Add typed link</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;"><sc-for list="{{ edLinkTypeOptions }}" as="l" hint-placeholder-count="4"><button onClick="{{ l.onClick }}" style="{{ l.style }}">{{ l.label }}</button></sc-for></div>
+            <div style="position:relative;">
+              <input value="{{ edLinkQuery }}" onInput="{{ onEdLinkQuery }}" placeholder="Type to find a target node…" style="{{ edInputStyle }}" />
+              <sc-if value="{{ edHasSuggest }}" hint-placeholder-val="{{ false }}">
+                <div style="position:absolute;top:42px;left:0;right:0;background:var(--surface);border:1px solid var(--line);border-radius:9px;box-shadow:0 10px 30px var(--shadow);z-index:5;overflow:hidden;max-height:200px;overflow-y:auto;">
+                  <sc-for list="{{ edLinkSuggest }}" as="s" hint-placeholder-count="3"><div onClick="{{ s.onClick }}" style="display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;" style-hover="background:var(--surface-2);"><span style="{{ s.glyphStyle }}"></span><span style="flex:1;font-size:13px;">{{ s.title }}</span><span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--ink-3);text-transform:uppercase;">{{ s.kindLabel }}</span></div></sc-for>
+                </div>
+              </sc-if>
+            </div>
+            <sc-if value="{{ edHasLinks }}" hint-placeholder-val="{{ false }}">
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
+                <sc-for list="{{ edLinks }}" as="l" hint-placeholder-count="1"><div style="display:flex;align-items:center;gap:8px;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;"><span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:{{ l.relColor }};font-weight:600;">{{ l.relLabel }} →</span><span style="flex:1;font-size:13px;">{{ l.title }}</span><button onClick="{{ l.onRemove }}" style="background:none;border:none;color:var(--ink-3);cursor:pointer;font-size:14px;">✕</button></div></sc-for>
+              </div>
+            </sc-if>
+          </div>
+        </div>
+        <div style="flex:none;display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;border-top:1px solid var(--line);">
+          <button onClick="{{ onEdCancel }}" style="height:38px;padding:0 18px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);font-weight:600;font-size:13px;cursor:pointer;">Cancel</button>
+          <button onClick="{{ onEdSave }}" style="height:38px;padding:0 22px;border:none;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:13px;cursor:pointer;">Save node</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  constructor(props){
+    super(props);
+    this.MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    this.KIND={
+      event:{label:'Event',cssvar:'--c-event',shape:'circle'},
+      document:{label:'Document',cssvar:'--c-document',shape:'square'},
+      entity:{label:'Entity',cssvar:'--c-entity',shape:'triangle'},
+      concept:{label:'Concept',cssvar:'--c-concept',shape:'ring'},
+      claim:{label:'Claim',cssvar:'--c-claim',shape:'diamond'}
+    };
+    this.REL={
+      causes:{label:'causes',color:'oklch(0.63 0.19 42)'},
+      supports:{label:'supports',color:'oklch(0.56 0.14 158)'},
+      contradicts:{label:'contradicts',color:'oklch(0.57 0.21 18)'},
+      involves:{label:'involves',color:'oklch(0.60 0.05 265)'}
+    };
+    this.CONF={
+      established:{label:'Established',color:'oklch(0.56 0.14 158)'},
+      likely:{label:'Likely',color:'oklch(0.55 0.14 245)'},
+      disputed:{label:'Disputed',color:'oklch(0.66 0.16 70)'},
+      speculative:{label:'Speculative',color:'oklch(0.60 0.04 285)'}
+    };
+    this.PAL={
+      light:{bg:'oklch(0.975 0.006 85)',surface:'oklch(0.995 0.004 85)',surface2:'oklch(0.955 0.008 85)',line:'oklch(0.90 0.008 85)',lineStrong:'oklch(0.82 0.012 85)',ink:'oklch(0.24 0.012 70)',ink2:'oklch(0.46 0.012 70)',ink3:'oklch(0.63 0.010 70)',axis:'oklch(0.40 0.012 70)',grid:'oklch(0.91 0.008 85)',accent:'oklch(0.52 0.16 264)',accentInk:'oklch(0.99 0.01 264)',shadow:'oklch(0.45 0.03 70 / 0.14)',cEvent:'oklch(0.64 0.17 52)',cEventBg:'oklch(0.95 0.045 60)',cDocument:'oklch(0.54 0.15 248)',cDocumentBg:'oklch(0.95 0.035 248)',cEntity:'oklch(0.55 0.13 162)',cEntityBg:'oklch(0.95 0.04 162)',cConcept:'oklch(0.55 0.18 305)',cConceptBg:'oklch(0.96 0.035 305)',cClaim:'oklch(0.57 0.20 20)',cClaimBg:'oklch(0.95 0.045 24)'},
+      dark:{bg:'oklch(0.185 0.012 264)',surface:'oklch(0.225 0.014 264)',surface2:'oklch(0.275 0.016 264)',line:'oklch(0.32 0.016 264)',lineStrong:'oklch(0.44 0.02 264)',ink:'oklch(0.94 0.006 85)',ink2:'oklch(0.75 0.010 85)',ink3:'oklch(0.58 0.014 264)',axis:'oklch(0.72 0.012 85)',grid:'oklch(0.30 0.014 264)',accent:'oklch(0.68 0.15 264)',accentInk:'oklch(0.16 0.02 264)',shadow:'oklch(0 0 0 / 0.45)',cEvent:'oklch(0.75 0.16 58)',cEventBg:'oklch(0.34 0.06 55)',cDocument:'oklch(0.72 0.14 250)',cDocumentBg:'oklch(0.32 0.06 250)',cEntity:'oklch(0.73 0.13 162)',cEntityBg:'oklch(0.32 0.05 162)',cConcept:'oklch(0.73 0.16 305)',cConceptBg:'oklch(0.33 0.06 305)',cClaim:'oklch(0.72 0.17 22)',cClaimBg:'oklch(0.34 0.07 22)'}
+    };
+    const {nodes,edges}=this.buildData();
+    this.state={theme:'light',view:'timeline',viewStartYear:1943.5,pxPerYear:30,selectedId:'cuban',editing:null,showProblems:false,libFilter:'all',libSort:'date',search:'',canvasW:1400,canvasH:620,nodes,edges};
+    this.rootRef=(el)=>{this.rootEl=el;if(el)this.applyTheme();};
+    this.fpsRef=(el)=>{this.fpsEl=el;};
+    this.canvasRef=(el)=>{if(el&&el!==this._canvas){this._canvas=el;this.attachCanvas(el);}};
+  }
+
+  buildData(){
+    const d=(y,m)=> y + (((m||6)-0.5)/12);
+    const nodes=[
+      {id:'yalta',kind:'event',title:'Yalta Conference',start:d(1945,2),end:null,dateText:'Feb 1945',precision:'month',tags:['summit'],docs:[],modified:'2026-05-21',desc:'The **Big Three** — Roosevelt, Churchill, and Stalin — met in Crimea to plan the postwar order, effectively dividing Europe into spheres of influence.'},
+      {id:'hiroshima',kind:'event',title:'Hiroshima & Nagasaki',start:d(1945,8),end:null,dateText:'Aug 1945',precision:'day',tags:['nuclear'],docs:[],modified:'2026-05-12',desc:'The first and only wartime use of nuclear weapons, opening the atomic age and reshaping postwar strategy.'},
+      {id:'ironcurtain',kind:'event',title:'Iron Curtain Speech',start:d(1946,3),end:null,dateText:'Mar 1946',precision:'day',tags:['rhetoric'],docs:['long_telegram'],modified:'2026-06-01',desc:'Churchill\u2019s address at Fulton, Missouri crystallised the emerging East\u2013West divide for a Western public.'},
+      {id:'truman_doctrine',kind:'event',title:'Truman Doctrine',start:d(1947,3),end:null,dateText:'Mar 1947',precision:'day',tags:['policy','containment'],docs:['x_article'],modified:'2026-06-08',desc:'Truman pledged U.S. support to *free peoples* resisting subjugation, committing Washington to a global anti-communist posture.'},
+      {id:'marshall',kind:'event',title:'Marshall Plan',start:d(1948,4),end:d(1952,1),dateText:'Apr 1948 \u2013 1952',precision:'span',tags:['economic'],docs:[],modified:'2026-05-30',desc:'A vast U.S. reconstruction program for Western Europe, designed to blunt the appeal of communism through prosperity.'},
+      {id:'berlin_blockade',kind:'event',title:'Berlin Blockade',start:d(1948,6),end:d(1949,5),dateText:'Jun 1948 \u2013 May 1949',precision:'span',tags:['crisis','berlin'],docs:[],modified:'2026-05-18',desc:'The Soviet land blockade of West Berlin, answered by the Allied airlift \u2014 the first open confrontation of the Cold War.'},
+      {id:'nato',kind:'event',title:'NATO Founded',start:d(1949,4),end:null,dateText:'Apr 1949',precision:'day',tags:['alliance'],docs:[],modified:'2026-05-09',desc:'The North Atlantic Treaty bound North America and Western Europe into a mutual-defence alliance.'},
+      {id:'soviet_bomb',kind:'event',title:'Soviet Atomic Test (RDS-1)',start:d(1949,8),end:null,dateText:'Aug 1949',precision:'day',tags:['nuclear'],docs:['nsc68'],modified:'2026-05-09',desc:'The USSR detonated its first atomic device, ending the American nuclear monopoly years ahead of Western estimates.'},
+      {id:'korea',kind:'event',title:'Korean War',start:d(1950,6),end:d(1953,7),dateText:'Jun 1950 \u2013 Jul 1953',precision:'span',tags:['war','proxy'],docs:[],modified:'2026-04-28',desc:'The first hot proxy war of the Cold War, fought to a stalemate near the 38th parallel.'},
+      {id:'warsaw_pact',kind:'event',title:'Warsaw Pact',start:d(1955,5),end:null,dateText:'May 1955',precision:'month',tags:['alliance'],docs:[],modified:'2026-04-20',desc:'The Soviet-led mutual-defence treaty formed in response to West German rearmament and NATO.'},
+      {id:'hungary',kind:'event',title:'Hungarian Revolution',start:d(1956,10),end:d(1956,11),dateText:'Oct \u2013 Nov 1956',precision:'span',tags:['uprising'],docs:[],modified:'2026-04-15',desc:'A national uprising against Soviet domination, crushed by a Red Army intervention.'},
+      {id:'sputnik',kind:'event',title:'Sputnik 1 Launched',start:d(1957,10),end:null,dateText:'Oct 1957',precision:'day',tags:['space'],docs:[],modified:'2026-04-11',desc:'The first artificial satellite, igniting the space race and Western fears of a *missile gap*.'},
+      {id:'berlin_wall',kind:'event',title:'Berlin Wall Erected',start:d(1961,8),end:null,dateText:'Aug 1961',precision:'day',tags:['berlin'],docs:[],modified:'2026-05-02',desc:'East Germany sealed the inner-Berlin border, halting the exodus to the West and freezing the city\u2019s division.'},
+      {id:'cuban',kind:'event',title:'Cuban Missile Crisis',start:d(1962,10),end:null,dateText:'Oct 1962',precision:'day',tags:['crisis','nuclear'],docs:[],modified:'2026-06-10',desc:'Thirteen days in which the discovery of Soviet missiles in Cuba brought the superpowers to the brink of nuclear war before a negotiated withdrawal.'},
+      {id:'ptbt',kind:'event',title:'Partial Test Ban Treaty',start:d(1963,8),end:null,dateText:'Aug 1963',precision:'day',tags:['treaty','nuclear'],docs:[],modified:'2026-05-25',desc:'The first arms-control accord of the nuclear age, banning atmospheric, underwater, and outer-space tests.'},
+      {id:'vietnam',kind:'event',title:'Vietnam War (U.S. combat)',start:d(1965,3),end:d(1973,1),dateText:'c. 1965 \u2013 1973',precision:'approx',tags:['war','proxy'],docs:[],modified:'2026-04-30',desc:'Major U.S. ground involvement in Vietnam \u2014 dates are *approximate*, as escalation and withdrawal were gradual.'},
+      {id:'salt1',kind:'event',title:'SALT I Signed',start:d(1972,5),end:null,dateText:'May 1972',precision:'day',tags:['treaty'],docs:['npt'],modified:'2026-05-14',desc:'The first Strategic Arms Limitation Treaty, a landmark of d\u00e9tente capping offensive and defensive systems.'},
+      {id:'able_archer',kind:'event',title:'Able Archer 83',start:d(1983,11),end:null,dateText:'Nov 1983',precision:'day',tags:['crisis','nuclear'],docs:[],modified:'2026-06-09',desc:'A NATO command exercise that some Soviet leaders reportedly mistook for preparations for a real first strike.'},
+      {id:'reykjavik',kind:'event',title:'Reykjav\u00edk Summit',start:d(1986,10),end:null,dateText:'Oct 1986',precision:'day',tags:['summit'],docs:[],modified:'2026-05-19',desc:'Reagan and Gorbachev came startlingly close to agreeing to abolish nuclear weapons before stalling over missile defence.'},
+      {id:'wall_fall',kind:'event',title:'Fall of the Berlin Wall',start:d(1989,11),end:null,dateText:'Nov 1989',precision:'day',tags:['berlin'],docs:[],modified:'2026-06-02',desc:'The opening of the inner-German border, the symbolic collapse of the Eastern Bloc.'},
+      {id:'ussr_end',kind:'event',title:'Dissolution of the USSR',start:d(1991,12),end:null,dateText:'Dec 1991',precision:'day',tags:['collapse'],docs:[],modified:'2026-06-05',desc:'The formal end of the Soviet Union into fifteen independent republics, closing the Cold War.'},
+      {id:'border_incident',kind:'event',title:'Unverified Border Incident',start:NaN,end:null,dateText:'194?',precision:'invalid',tags:['unverified'],docs:[],modified:'2026-06-12',problem:'Malformed date \u2014 \u201c194?\u201d could not be parsed into a year.',desc:'A reported but undated frontier clash, retained pending a source.'},
+
+      {id:'long_telegram',kind:'document',title:'The Long Telegram',start:d(1946,2),end:null,dateText:'Feb 1946',precision:'month',tags:['source'],docs:[],modified:'2026-05-31',desc:'Kennan\u2019s 8,000-word cable from Moscow analysing Soviet conduct \u2014 the intellectual seed of containment.'},
+      {id:'x_article',kind:'document',title:'The Sources of Soviet Conduct',start:d(1947,7),end:null,dateText:'Jul 1947',precision:'month',tags:['source'],docs:[],modified:'2026-05-29',desc:'Published anonymously as **\u201cX\u201d** in *Foreign Affairs*, arguing for the *patient but firm* containment of Soviet expansion.'},
+      {id:'nsc68',kind:'document',title:'NSC-68',start:d(1950,4),end:null,dateText:'Apr 1950',precision:'month',tags:['source','policy'],docs:[],modified:'2026-05-20',desc:'A classified strategy paper urging a massive U.S. military build-up to meet the Soviet threat.'},
+      {id:'npt',kind:'document',title:'Non-Proliferation Treaty',start:d(1968,7),end:null,dateText:'1968',precision:'year',tags:['treaty','source'],docs:[],modified:'2026-05-11',desc:'The cornerstone treaty limiting the spread of nuclear weapons.'},
+
+      {id:'truman',kind:'entity',title:'Harry S. Truman',entityKind:'person',start:null,dateText:'1884\u20131972',tags:['usa'],docs:[],modified:'2026-04-09',desc:'33rd U.S. President; architect of the early containment policy.'},
+      {id:'stalin',kind:'entity',title:'Joseph Stalin',entityKind:'person',start:null,dateText:'1878\u20131953',tags:['ussr'],docs:[],modified:'2026-04-09',desc:'Soviet leader through the opening decade of the Cold War.'},
+      {id:'kennan',kind:'entity',title:'George F. Kennan',entityKind:'person',start:null,dateText:'1904\u20132005',tags:['usa','diplomat'],docs:[],modified:'2026-04-09',desc:'U.S. diplomat and historian; author of the Long Telegram and the X Article.'},
+      {id:'khrushchev',kind:'entity',title:'Nikita Khrushchev',entityKind:'person',start:null,dateText:'1894\u20131971',tags:['ussr'],docs:[],modified:'2026-04-09',desc:'Soviet premier during the Berlin and Cuban crises.'},
+      {id:'kennedy',kind:'entity',title:'John F. Kennedy',entityKind:'person',start:null,dateText:'1917\u20131963',tags:['usa'],docs:[],modified:'2026-04-09',desc:'35th U.S. President; managed the Cuban Missile Crisis.'},
+      {id:'gorbachev',kind:'entity',title:'Mikhail Gorbachev',entityKind:'person',start:null,dateText:'1931\u20132022',tags:['ussr'],docs:[],modified:'2026-04-09',desc:'Last Soviet leader; reforms hastened the end of the Cold War.'},
+      {id:'reagan',kind:'entity',title:'Ronald Reagan',entityKind:'person',start:null,dateText:'1911\u20132004',tags:['usa'],docs:[],modified:'2026-04-09',desc:'40th U.S. President; oversaw a major military build-up and late-Cold-War summitry.'},
+      {id:'berlin',kind:'entity',title:'Berlin',entityKind:'place',start:null,dateText:'\u2014',tags:['place'],docs:[],modified:'2026-04-09',desc:'Divided city at the frontline of the Cold War.'},
+      {id:'ussr_org',kind:'entity',title:'Soviet Union',entityKind:'org',start:null,dateText:'1922\u20131991',tags:['state'],docs:[],modified:'2026-04-09',desc:'The principal Eastern superpower of the Cold War.'},
+
+      {id:'containment',kind:'concept',title:'Containment',start:d(1947,3),end:d(1989,11),dateText:'c. 1947 \u2013 1989',precision:'approx',tags:['doctrine'],docs:[],modified:'2026-05-27',desc:'The grand strategy of preventing the geographic spread of Soviet influence without direct war.'},
+      {id:'domino',kind:'concept',title:'Domino Theory',start:d(1954,1),end:d(1975,1),dateText:'c. 1954 \u2013 1975',precision:'approx',tags:['doctrine'],docs:[],modified:'2026-05-04',desc:'The belief that the fall of one state to communism would topple its neighbours in sequence.'},
+      {id:'mad',kind:'concept',title:'Mutually Assured Destruction',start:d(1962,10),end:d(1990,1),dateText:'c. 1962 \u2013 1990',precision:'approx',tags:['doctrine','nuclear'],docs:[],modified:'2026-06-01',desc:'The deterrence logic in which a full-scale use of nuclear weapons by either side would annihilate both.'},
+      {id:'detente',kind:'concept',title:'D\u00e9tente',start:d(1969,1),end:d(1979,12),dateText:'c. 1969 \u2013 1979',precision:'approx',tags:['doctrine'],docs:[],modified:'2026-05-16',desc:'A period of eased tensions and arms-control negotiation between the superpowers.'},
+
+      {id:'c1',kind:'claim',title:'The Truman Doctrine marked the formal start of U.S. containment policy.',start:d(1947,3),confidence:'established',dateText:'1947',precision:'year',tags:[],docs:['x_article'],modified:'2026-06-08',desc:'Widely held in the historiography; the doctrine operationalised Kennan\u2019s analysis into committed policy.'},
+      {id:'c2',kind:'claim',title:'The Soviet atomic test accelerated the U.S. hydrogen-bomb program.',start:d(1949,8),confidence:'likely',dateText:'1949',precision:'year',tags:[],docs:[],modified:'2026-06-03',desc:'Strong circumstantial evidence: Truman authorised the H-bomb crash program months after RDS-1.'},
+      {id:'c3',kind:'claim',title:'The Cuban Missile Crisis was the closest the Cold War came to nuclear war.',start:d(1962,10),confidence:'established',dateText:'1962',precision:'year',tags:[],docs:[],modified:'2026-06-10',desc:'The consensus view, though Able Archer 83 is sometimes argued as a rival.'},
+      {id:'c4',kind:'claim',title:'Able Archer 83 nearly triggered a Soviet pre-emptive strike.',start:d(1983,11),confidence:'disputed',dateText:'1983',precision:'year',tags:[],docs:['ghost_report'],modified:'2026-06-09',desc:'Contested: some intelligence retrospectives support it; others judge the alarm overstated.'},
+      {id:'c5',kind:'claim',title:'Reagan-era military spending was the decisive cause of the Soviet collapse.',start:d(1985,6),confidence:'speculative',dateText:'c. 1985',precision:'approx',tags:[],docs:[],modified:'2026-06-04',desc:'A popular but heavily debated thesis; internal Soviet economic and political factors weigh against it.'}
+    ];
+    const E=(from,to,type)=>({from,to,type});
+    const edges=[
+      E('ironcurtain','truman_doctrine','causes'),
+      E('long_telegram','containment','supports'),
+      E('kennan','long_telegram','involves'),
+      E('kennan','x_article','involves'),
+      E('x_article','containment','supports'),
+      E('truman_doctrine','marshall','causes'),
+      E('truman_doctrine','containment','supports'),
+      E('marshall','truman','involves'),
+      E('berlin_blockade','nato','causes'),
+      E('nato','warsaw_pact','causes'),
+      E('soviet_bomb','nsc68','causes'),
+      E('nsc68','containment','supports'),
+      E('korea','domino','supports'),
+      E('korea','truman','involves'),
+      E('hungary','warsaw_pact','involves'),
+      E('berlin_wall','berlin','involves'),
+      E('cuban','kennedy','involves'),
+      E('cuban','khrushchev','involves'),
+      E('cuban','ptbt','causes'),
+      E('cuban','mad','supports'),
+      E('detente','salt1','causes'),
+      E('npt','mad','supports'),
+      E('reykjavik','gorbachev','involves'),
+      E('reykjavik','reagan','involves'),
+      E('reykjavik','wall_fall','causes'),
+      E('wall_fall','ussr_end','causes'),
+      E('c1','truman_doctrine','supports'),
+      E('c2','soviet_bomb','involves'),
+      E('c2','nsc68','involves'),
+      E('c3','cuban','supports'),
+      E('c4','able_archer','involves'),
+      E('c4','c3','contradicts'),
+      E('c5','ussr_end','involves'),
+      E('c5','reagan','involves'),
+      E('c4','ghost_report','involves')
+    ];
+    return {nodes,edges};
+  }
+
+  byId(id){return this.state.nodes.find(n=>n.id===id);}
+  X(yr){return (yr-this.state.viewStartYear)*this.state.pxPerYear;}
+  yearAtX(px){return this.state.viewStartYear + px/this.state.pxPerYear;}
+
+  glyphStyle(kind,size){
+    const v='var('+this.KIND[kind].cssvar+')';
+    const base={width:size+'px',height:size+'px',flex:'none',display:'inline-block'};
+    switch(this.KIND[kind].shape){
+      case 'circle':return Object.assign({},base,{borderRadius:'50%',background:v});
+      case 'square':return Object.assign({},base,{borderRadius:'2px',background:v});
+      case 'ring':return Object.assign({},base,{borderRadius:'50%',border:'2px solid '+v,boxSizing:'border-box',background:'transparent'});
+      case 'diamond':return Object.assign({},base,{background:v,transform:'rotate(45deg)',borderRadius:'1px'});
+      case 'triangle':return {width:'0',height:'0',flex:'none',display:'inline-block',borderLeft:(size/2)+'px solid transparent',borderRight:(size/2)+'px solid transparent',borderBottom:size+'px solid '+v};
+      default:return Object.assign({},base,{background:v});
+    }
+  }
+
+  applyTheme(){
+    if(!this.rootEl)return;
+    const p=this.PAL[this.state.theme];
+    const m={'--bg':p.bg,'--surface':p.surface,'--surface-2':p.surface2,'--line':p.line,'--line-strong':p.lineStrong,'--ink':p.ink,'--ink-2':p.ink2,'--ink-3':p.ink3,'--axis':p.axis,'--grid':p.grid,'--accent':p.accent,'--accent-ink':p.accentInk,'--shadow':p.shadow,'--c-event':p.cEvent,'--c-event-bg':p.cEventBg,'--c-document':p.cDocument,'--c-document-bg':p.cDocumentBg,'--c-entity':p.cEntity,'--c-entity-bg':p.cEntityBg,'--c-concept':p.cConcept,'--c-concept-bg':p.cConceptBg,'--c-claim':p.cClaim,'--c-claim-bg':p.cClaimBg};
+    for(const k in m)this.rootEl.style.setProperty(k,m[k]);
+    this.rootEl.style.colorScheme=this.state.theme;
+  }
+
+  attachCanvas(el){
+    el.addEventListener('wheel',this.onWheel,{passive:false});
+    el.addEventListener('pointerdown',this.onPointerDown);
+    if(this._ro)this._ro.disconnect();
+    this._ro=new ResizeObserver(()=>{const r=el.getBoundingClientRect();if(r.width>0)this.setState({canvasW:r.width,canvasH:r.height});});
+    this._ro.observe(el);
+  }
+
+  componentDidMount(){
+    this._mounted=true;
+    window.addEventListener('pointermove',this.onPointerMove);
+    window.addEventListener('pointerup',this.onPointerUp);
+    window.addEventListener('keydown',this.onKey);
+    requestAnimationFrame(()=>{if(this._canvas){const r=this._canvas.getBoundingClientRect();if(r.width>0)this.setState({canvasW:r.width,canvasH:r.height},()=>this.fitAll());}});
+    this._frames=0;this._last=performance.now();
+    const loop=()=>{if(!this._mounted)return;this._frames++;const now=performance.now();if(now-this._last>=500){const fps=Math.round(this._frames*1000/(now-this._last));if(this.fpsEl)this.fpsEl.textContent=fps+' fps \u00b7 '+this.state.nodes.length+' nodes';this._frames=0;this._last=now;}this._raf=requestAnimationFrame(loop);};
+    this._raf=requestAnimationFrame(loop);
+  }
+  componentWillUnmount(){this._mounted=false;cancelAnimationFrame(this._raf);window.removeEventListener('pointermove',this.onPointerMove);window.removeEventListener('pointerup',this.onPointerUp);window.removeEventListener('keydown',this.onKey);if(this._ro)this._ro.disconnect();}
+
+  onWheel=(e)=>{e.preventDefault();const rect=this._canvas.getBoundingClientRect();const mx=e.clientX-rect.left;const yr=this.yearAtX(mx);const factor=Math.exp(-e.deltaY*0.0016);const np=Math.min(420,Math.max(0.35,this.state.pxPerYear*factor));this.setState({pxPerYear:np,viewStartYear:yr-mx/np});};
+  onPointerDown=(e)=>{if(e.target.closest('[data-chip]'))return;this._drag={x:e.clientX,vsy:this.state.viewStartYear};this._moved=false;if(this._canvas)this._canvas.style.cursor='grabbing';};
+  onPointerMove=(e)=>{if(!this._drag)return;const dx=e.clientX-this._drag.x;if(Math.abs(dx)>3)this._moved=true;this.setState({viewStartYear:this._drag.vsy-dx/this.state.pxPerYear});};
+  onPointerUp=()=>{if(this._drag){if(!this._moved)this.setState({selectedId:null});this._drag=null;if(this._canvas)this._canvas.style.cursor='grab';}};
+  onKey=(e)=>{const tag=(e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||e.target.isContentEditable)return;if(e.key==='Escape'){this.setState({editing:null,showProblems:false,selectedId:null});return;}if(this.state.view!=='timeline')return;if(e.key==='ArrowLeft')this.setState(s=>({viewStartYear:s.viewStartYear-90/s.pxPerYear}));else if(e.key==='ArrowRight')this.setState(s=>({viewStartYear:s.viewStartYear+90/s.pxPerYear}));else if(e.key==='+'||e.key==='=')this.zoomBy(1.25);else if(e.key==='-'||e.key==='_')this.zoomBy(1/1.25);};
+
+  zoomBy(f){const c=this.state.canvasW/2;const yr=this.yearAtX(c);const np=Math.min(420,Math.max(0.35,this.state.pxPerYear*f));this.setState({pxPerYear:np,viewStartYear:yr-c/np});}
+  zoomIn=()=>this.zoomBy(1.3);
+  zoomOut=()=>this.zoomBy(1/1.3);
+  fitAll=()=>{const ns=this.state.nodes.filter(n=>n.start!=null&&!isNaN(n.start));let mn=Infinity,mx=-Infinity;ns.forEach(n=>{mn=Math.min(mn,n.start);mx=Math.max(mx,n.end||n.start);});if(!isFinite(mn)){mn=1945;mx=1992;}const pad=(mx-mn)*0.05+1;mn-=pad;mx+=pad;const w=this.state.canvasW||1400;this.setState({pxPerYear:w/(mx-mn),viewStartYear:mn});};
+
+  onToggleTheme=()=>this.setState(s=>({theme:s.theme==='light'?'dark':'light'}),()=>this.applyTheme());
+  onTimeline=()=>this.setState({view:'timeline'});
+  onLibraryV=()=>this.setState({view:'library'});
+  onSearch=(e)=>this.setState({search:e.target.value});
+  onToggleProblems=()=>this.setState(s=>({showProblems:!s.showProblems}));
+  select=(id)=>this.setState({selectedId:id});
+  onCloseDetail=()=>this.setState({selectedId:null});
+  onInlineTitle=(e)=>{const v=e.target.value;const id=this.state.selectedId;this.setState(s=>({nodes:s.nodes.map(n=>n.id===id?Object.assign({},n,{title:v}):n)}));};
+  onDeleteSel=()=>{const id=this.state.selectedId;this.setState(s=>({nodes:s.nodes.filter(n=>n.id!==id),edges:s.edges.filter(e=>e.from!==id&&e.to!==id),selectedId:null}));};
+  stop=(e)=>e.stopPropagation();
+  onEdBackdrop=()=>this.setState({editing:null});
+
+  openEdit(id){let draft;if(id){const n=this.byId(id);draft={kind:n.kind,title:n.title,dateText:n.dateText||'',approx:n.precision==='approx',desc:n.desc||'',tags:(n.tags||[]).join(', '),confidence:n.confidence||'likely',entityKind:n.entityKind||'person',url:n.url||'',linkQuery:'',linkType:'causes',links:[]};}else{draft={kind:'event',title:'',dateText:'',approx:false,desc:'',tags:'',confidence:'likely',entityKind:'person',url:'',linkQuery:'',linkType:'causes',links:[]};}this.setState({editing:{open:true,id:id||'new',draft}});}
+  onNew=()=>this.openEdit(null);
+  onEditSel=()=>this.openEdit(this.state.selectedId);
+  setDraft(patch){this.setState(s=>({editing:Object.assign({},s.editing,{draft:Object.assign({},s.editing.draft,patch)})}));}
+  onEdKind=(k)=>this.setDraft({kind:k});
+  onEdTitle=(e)=>this.setDraft({title:e.target.value});
+  onEdDate=(e)=>this.setDraft({dateText:e.target.value});
+  onEdDesc=(e)=>this.setDraft({desc:e.target.value});
+  onEdTags=(e)=>this.setDraft({tags:e.target.value});
+  onEdUrl=(e)=>this.setDraft({url:e.target.value});
+  onEdConf=(c)=>this.setDraft({confidence:c});
+  onEdEntity=(c)=>this.setDraft({entityKind:c});
+  onToggleApprox=()=>this.setDraft({approx:!this.state.editing.draft.approx});
+  onEdLinkType=(t)=>this.setDraft({linkType:t});
+  onEdLinkQuery=(e)=>this.setDraft({linkQuery:e.target.value});
+  onEdAddLink=(id)=>{const d=this.state.editing.draft;this.setDraft({links:d.links.concat([{to:id,type:d.linkType}]),linkQuery:''});};
+  onEdRemoveLink=(i)=>{const d=this.state.editing.draft;this.setDraft({links:d.links.filter((_,j)=>j!==i)});};
+  onEdCancel=()=>this.setState({editing:null});
+  onEdSave=()=>{const ed=this.state.editing;const d=ed.draft;const pd=this.parseDate(d.dateText);const id=ed.id==='new'?('n'+Date.now()):ed.id;const ex=this.byId(id);const base={id,kind:d.kind,title:d.title||'Untitled',desc:d.desc,tags:d.tags?d.tags.split(',').map(t=>t.trim()).filter(Boolean):[],modified:'2026-06-13',docs:(ex&&ex.docs)||[]};if(['event','document','concept','claim'].indexOf(d.kind)>=0&&d.dateText){if(pd.ok){base.start=pd.start;base.end=pd.end;base.dateText=pd.display;base.precision=d.approx?'approx':pd.precision;}else{base.start=NaN;base.end=null;base.dateText=d.dateText;base.precision='invalid';base.problem='Malformed date \u2014 \u201c'+d.dateText+'\u201d could not be parsed.';}}else{base.start=null;}if(d.kind==='claim')base.confidence=d.confidence;if(d.kind==='entity')base.entityKind=d.entityKind;if(d.kind==='document')base.url=d.url;this.setState(s=>{const exists=s.nodes.some(n=>n.id===id);const nodes=exists?s.nodes.map(n=>n.id===id?Object.assign({},n,base):n):s.nodes.concat([base]);const newEdges=d.links.map(l=>({from:id,to:l.to,type:l.type}));return {nodes,edges:s.edges.concat(newEdges),editing:null,selectedId:id};});};
+
+  parseDate(raw){
+    let s=(raw||'').trim();if(!s)return {ok:false,error:'Enter a date'};
+    let approx=false;
+    if(/^(c\.|c\s|circa|approx\.?|~)\s*/i.test(s)){approx=true;s=s.replace(/^(c\.|c\s|circa|approx\.?|~)\s*/i,'').trim();}
+    const months={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12,january:1,february:2,march:3,april:4,june:6,july:7,august:8,september:9,october:10,november:11,december:12};
+    const M=this.MONTHS;
+    const parseOne=(str)=>{str=str.trim();let bc=/\b(bc|bce)\b/i.test(str);let t=str.replace(/\b(bc|bce|ad|ce)\b/ig,'').trim();const sign=bc?-1:1;let m;
+      m=t.match(/^(\d{1,4})\s*'?s$/i);if(m){const y=parseInt(m[1],10)*sign;return {y,decade:true,display:Math.abs(y)+'s'+(bc?' BC':'')};}
+      m=t.match(/^([a-z]+)\.?\s+(\d{1,4})$/i);if(m&&months[m[1].toLowerCase()]){const mo=months[m[1].toLowerCase()];const y=parseInt(m[2],10)*sign;return {y,m:mo,display:M[mo-1]+' '+Math.abs(y)+(bc?' BC':'')};}
+      m=t.match(/^(\d{3,4})[-\/](\d{1,2})$/);if(m){const mo=parseInt(m[2],10);if(mo>=1&&mo<=12){const y=parseInt(m[1],10)*sign;return {y,m:mo,display:M[mo-1]+' '+Math.abs(y)+(bc?' BC':'')};}}
+      m=t.match(/^(\d{1,4})$/);if(m){const y=parseInt(m[1],10)*sign;return {y,display:Math.abs(y)+(bc?' BC':'')};}
+      return null;};
+    const toDec=(p,end)=>{if(p.decade)return end?p.y+9:p.y;if(p.m)return p.y+(p.m-0.5)/12;return end?p.y+0.999:p.y+0.5;};
+    const parts=s.split(/\s*(?:\u2013|\u2014|-|to)\s*/i);
+    if(parts.length===2&&/\d/.test(parts[0])&&/\d/.test(parts[1])){let a=parts[0],b=parts[1];if(/\b(bc|bce)\b/i.test(b)&&!/\b(bc|bce|ad|ce)\b/i.test(a))a=a+' BC';const pa=parseOne(a),pb=parseOne(b);if(pa&&pb){const sd=toDec(pa,false),ed2=toDec(pb,true);return {ok:true,start:Math.min(sd,ed2),end:Math.max(sd,ed2),display:(approx?'c. ':'')+pa.display+' \u2013 '+pb.display,precision:'range'};}}
+    const p=parseOne(s);if(!p)return {ok:false,error:'Unrecognized format'};
+    if(p.decade)return {ok:true,start:p.y,end:p.y+9,display:(approx?'c. ':'')+p.display,precision:'decade'};
+    return {ok:true,start:toDec(p,false),end:null,display:(approx?'c. ':'')+p.display,precision:p.m?'month':'year'};
+  }
+
+  inline(s){const segs=String(s).split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);return segs.map((seg,i)=>{if(!seg)return null;if(seg.startsWith('**'))return React.createElement('strong',{key:i,style:{color:'var(--ink)',fontWeight:700}},seg.slice(2,-2));if(seg.startsWith('`'))return React.createElement('code',{key:i,style:{fontFamily:"'JetBrains Mono',monospace",fontSize:'0.85em',background:'var(--surface-2)',padding:'1px 5px',borderRadius:'4px'}},seg.slice(1,-1));if(seg.startsWith('*'))return React.createElement('em',{key:i},seg.slice(1,-1));return seg;});}
+  mdToNodes(text){const blocks=String(text).split(/\n\n+/);return blocks.map((b,i)=>{if(/^\s*-\s/m.test(b)){const items=b.split(/\n/).filter(l=>l.trim()).map((l,j)=>React.createElement('li',{key:j,style:{margin:'3px 0'}},this.inline(l.replace(/^\s*-\s/,''))));return React.createElement('ul',{key:i,style:{margin:'0 0 10px',paddingLeft:'18px'}},items);}return React.createElement('p',{key:i,style:{margin:'0 0 10px',lineHeight:1.55}},this.inline(b));});}
+
+  renderVals(){
+    const S=this.state,p=S.pxPerYear,W=S.canvasW,H=S.canvasH,axisY=Math.round(H*0.56);
+    const X=(yr)=>(yr-S.viewStartYear)*p;
+    const nodes=S.nodes,edges=S.edges;
+    const byId=(id)=>nodes.find(n=>n.id===id);
+    const q=S.search.trim().toLowerCase();
+    const matches=(n)=>!q||((n.title||'').toLowerCase().indexOf(q)>=0||(n.desc||'').toLowerCase().indexOf(q)>=0);
+    const sel=S.selectedId?byId(S.selectedId):null;
+    const connected=new Set();if(sel){connected.add(sel.id);edges.forEach(e=>{if(e.from===sel.id)connected.add(e.to);if(e.to===sel.id)connected.add(e.from);});}
+    const dimOf=(id)=>{if(q&&!matches(byId(id)))return 0.22;if(sel&&!connected.has(id))return 0.3;return 1;};
+    const nodePos={};
+
+    // ticks
+    const steps=[1,2,5,10,25,50,100,250,500,1000];let step=steps[steps.length-1];for(let i=0;i<steps.length;i++){if(steps[i]*p>=94){step=steps[i];break;}}
+    const ticks=[];const startY=Math.ceil(this.yearAtX(0)/step)*step;let g=0;
+    for(let y=startY;X(y)<=W+2&&g<600;y+=step,g++){const x=X(y);const major=(y%(step*(step<10?5:2))===0);ticks.push({key:'t'+y,label:y<0?(Math.abs(y)+' BC'):String(y),lineStyle:{position:'absolute',left:x+'px',top:'0',bottom:'0',width:'1px',background:major?'var(--line-strong)':'var(--grid)',opacity:major?0.7:0.45,pointerEvents:'none'},labelStyle:{position:'absolute',left:(x+5)+'px',top:(axisY-19)+'px',fontFamily:"'JetBrains Mono',monospace",fontSize:'11px',color:major?'var(--ink-2)':'var(--ink-3)',fontWeight:major?600:400,pointerEvents:'none'}});}
+
+    const axisStyle={position:'absolute',left:'0',right:'0',top:axisY+'px',height:'2px',background:'var(--axis)',pointerEvents:'none'};
+    const axisCapStyle={position:'absolute',left:'14px',top:(axisY+8)+'px',fontFamily:"'JetBrains Mono',monospace",fontSize:'10px',color:'var(--ink-3)',letterSpacing:'0.05em',pointerEvents:'none'};
+    const axisCapTopStyle={position:'absolute',left:'14px',top:(axisY-40)+'px',fontFamily:"'JetBrains Mono',monospace",fontSize:'10px',color:'var(--ink-3)',letterSpacing:'0.05em',pointerEvents:'none'};
+
+    const showClusters=p<9;
+    const showChips=!showClusters;
+
+    // era bands (concepts, above axis)
+    const eraBands=[];{
+      const conc=nodes.filter(n=>n.kind==='concept'&&n.start!=null&&n.end!=null).slice().sort((a,b)=>a.start-b.start);const lr=[];
+      conc.forEach(n=>{const left=X(n.start),right=X(n.end),w=right-left;let lane=0;for(;lane<lr.length;lane++){if(left>lr[lane]+6)break;}lr[lane]=right;const top=14+lane*24;const cx=left+w/2;nodePos[n.id]={cx,cy:top+10,kind:'concept'};const op=dimOf(n.id);const isSel=sel&&sel.id===n.id;
+        eraBands.push({key:n.id,title:n.title,onClick:()=>this.select(n.id),dotStyle:this.glyphStyle('concept',8),style:{position:'absolute',left:left+'px',top:top+'px',width:Math.max(w,46)+'px',height:'20px',display:'flex',alignItems:'center',gap:'6px',padding:'0 8px',background:'var(--c-concept-bg)',border:'1px dashed var(--c-concept)',borderRadius:'5px',fontSize:'11px',fontWeight:600,color:'var(--c-concept)',whiteSpace:'nowrap',overflow:'hidden',cursor:'pointer',opacity:op,boxShadow:isSel?'0 0 0 2px var(--c-concept)':'none',zIndex:isSel?7:3,boxSizing:'border-box'}});});
+    }
+
+    // claim marks (above axis)
+    const claimMarks=[];if(showChips){nodes.filter(n=>n.kind==='claim'&&n.start!=null&&!isNaN(n.start)).forEach(n=>{const x=X(n.start);const conf=this.CONF[n.confidence]||this.CONF.likely;nodePos[n.id]={cx:x,cy:axisY-36,kind:'claim'};if(x<-20||x>W+20)return;const op=dimOf(n.id);const isSel=sel&&sel.id===n.id;
+      claimMarks.push({key:n.id,title:n.title,onClick:()=>this.select(n.id),style:{position:'absolute',left:(x-7)+'px',top:(axisY-43)+'px',width:'14px',height:'14px',background:conf.color,transform:'rotate(45deg)',borderRadius:'2px',border:'2px solid var(--surface)',boxShadow:isSel?('0 0 0 4px '+conf.color+'40'):'0 1px 3px var(--shadow)',cursor:'pointer',opacity:op,zIndex:isSel?8:6,boxSizing:'border-box'}});});}
+
+    // chips (events + documents, below axis)
+    const chips=[];if(showChips){
+      const below=nodes.filter(n=>(n.kind==='event'||n.kind==='document')&&n.start!=null&&!isNaN(n.start)).slice().sort((a,b)=>a.start-b.start);
+      const POINTW=160,GAP=8,LANEH=52,CHIPH=40,TOP0=axisY+58;const laneRight=[];
+      below.forEach(n=>{
+        const isSpan=n.end!=null&&!isNaN(n.end)&&(n.end-n.start)*p>16;
+        const left=X(n.start);const w=isSpan?Math.max((n.end-n.start)*p,60):POINTW;
+        let lane=0;for(;lane<laneRight.length;lane++){if(left>laneRight[lane]+GAP)break;}laneRight[lane]=left+w;const top=TOP0+lane*LANEH;
+        const anchorX=isSpan?(left+((n.end-n.start)*p)/2):left;
+        nodePos[n.id]={cx:anchorX,cy:axisY,kind:n.kind};
+        const col='var('+this.KIND[n.kind].cssvar+')';const colBg='var('+this.KIND[n.kind].cssvar+'-bg)';
+        const fuzzy=n.precision==='approx'||n.precision==='decade';
+        const op=dimOf(n.id);const isSel=sel&&sel.id===n.id;
+        let cleft=left;const cw=isSpan?w:POINTW;if(cleft+cw>W-6)cleft=W-6-cw;if(cleft<4)cleft=4;
+        const style={position:'absolute',left:cleft+'px',top:top+'px',width:cw+'px',height:CHIPH+'px',display:'flex',alignItems:'center',gap:'8px',padding:'0 10px',background:isSpan?colBg:'var(--surface)',border:'1px '+(fuzzy?'dashed':'solid')+' '+(isSel?col:'var(--line)'),borderLeft:'3px solid '+col,borderRadius:'8px',boxShadow:isSel?('0 0 0 2px '+col+', 0 8px 20px var(--shadow)'):'0 1px 2px var(--shadow)',cursor:'pointer',opacity:op,boxSizing:'border-box',zIndex:isSel?9:3};
+        const connectorStyle=isSpan?{display:'none'}:{position:'absolute',left:anchorX+'px',top:axisY+'px',width:'1px',height:(top-axisY)+'px',background:col,opacity:op*0.6,pointerEvents:'none',zIndex:2};
+        const dotStyle=isSpan?{position:'absolute',left:left+'px',top:(axisY-4)+'px',width:Math.max((n.end-n.start)*p,4)+'px',height:'8px',background:col,borderRadius:'4px',opacity:op,pointerEvents:'none',zIndex:4}:{position:'absolute',left:(anchorX-5)+'px',top:(axisY-5)+'px',width:'8px',height:'8px',background:col,borderRadius:fuzzy?'2px':'50%',border:'2px solid var(--surface)',boxSizing:'content-box',transform:fuzzy?'rotate(45deg)':'none',opacity:op,pointerEvents:'none',zIndex:5};
+        chips.push({key:n.id,id:n.id,title:n.title,dateText:n.dateText||'',style,connectorStyle,dotStyle,glyphStyle:this.glyphStyle(n.kind,10),onClick:()=>this.select(n.id)});
+      });
+    }
+
+    // clusters
+    const clusters=[];if(showClusters){const evs=nodes.filter(n=>(n.kind==='event'||n.kind==='document')&&n.start!=null&&!isNaN(n.start));const buckets={};evs.forEach(n=>{const dd=Math.floor(n.start/10)*10;(buckets[dd]=buckets[dd]||[]).push(n);});Object.keys(buckets).forEach(k=>{const dd=+k;const x=X(dd+5);if(x<-50||x>W+50)return;const items=buckets[dd];const sz=Math.min(70,30+items.length*5);
+      clusters.push({key:'c'+dd,count:items.length,decade:dd+'s',onClick:()=>{const np=Math.max(16,this.state.canvasW/12);this.setState({pxPerYear:np,viewStartYear:dd-1});},labelStyle:{position:'absolute',top:(sz+2)+'px',left:'50%',transform:'translateX(-50%)',fontFamily:"'JetBrains Mono',monospace",fontSize:'10px',color:'var(--ink-3)',whiteSpace:'nowrap'},style:{position:'absolute',left:(x-sz/2)+'px',top:(axisY-sz/2)+'px',width:sz+'px',height:sz+'px',borderRadius:'50%',background:'var(--surface)',border:'2px solid var(--accent)',color:'var(--ink)',display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'JetBrains Mono',monospace",fontWeight:700,fontSize:'15px',cursor:'pointer',boxShadow:'0 2px 10px var(--shadow)',zIndex:6,boxSizing:'border-box'}});});}
+
+    // edges overlay
+    let edgesEl=null;const showEdges=!!sel&&showChips;
+    if(showEdges){const drawn=[];edges.forEach((e,i)=>{if(e.from!==sel.id&&e.to!==sel.id)return;const a=nodePos[e.from],b=nodePos[e.to];if(!a||!b)return;const sx=a.cx,sy=a.cy,tx=b.cx,ty=b.cy;let dpath;if(Math.abs(sy-ty)<1){const dip=46+Math.min(70,Math.abs(tx-sx)*0.12);dpath='M'+sx+','+sy+' C'+sx+','+(sy+dip)+' '+tx+','+(ty+dip)+' '+tx+','+ty;}else{const mx=(sx+tx)/2;dpath='M'+sx+','+sy+' C'+mx+','+sy+' '+mx+','+ty+' '+tx+','+ty;}const rel=this.REL[e.type]||this.REL.involves;const dash=e.type==='involves'?'5,4':(e.type==='contradicts'?'2,4':undefined);drawn.push(React.createElement('path',{key:'e'+i,d:dpath,fill:'none',stroke:rel.color,strokeWidth:2.2,strokeDasharray:dash,markerEnd:'url(#mk-'+e.type+')',opacity:0.95}));});
+      const defs=React.createElement('defs',{key:'d'},Object.keys(this.REL).map(k=>React.createElement('marker',{key:k,id:'mk-'+k,markerWidth:9,markerHeight:9,refX:7,refY:4,orient:'auto',markerUnits:'userSpaceOnUse'},React.createElement('path',{d:'M0,0 L8,4 L0,8 Z',fill:this.REL[k].color}))));
+      edgesEl=React.createElement('svg',{style:{position:'absolute',left:0,top:0,width:W+'px',height:H+'px',pointerEvents:'none',overflow:'visible',zIndex:4}},defs,drawn);}
+
+    // detail
+    const showDetail=!!sel&&!(S.editing&&S.editing.open);
+    let linkGroups=[],attachedDocs=[],selTags=[],selProblems=[],descNodes=null;
+    let selKindLabel='',selColor='',selKindGlyph={},selTitle='',selDateText='',selHasDate=false,selFuzzy=false,selIsClaim=false,selConfLabel='',selConfStyle={},selHasProblem=false,selHasDesc=false,selHasLinks=false,selHasDocs=false,selHasTags=false;
+    if(sel){
+      const km=this.KIND[sel.kind];selKindLabel=km.label;selColor='var('+km.cssvar+')';selKindGlyph=this.glyphStyle(sel.kind,12);selTitle=sel.title;
+      selHasDate=sel.start!=null;selDateText=sel.dateText||'';selFuzzy=sel.precision==='approx'||sel.precision==='decade';
+      selIsClaim=sel.kind==='claim';if(selIsClaim){const c=this.CONF[sel.confidence]||this.CONF.likely;selConfLabel=c.label;selConfStyle={fontFamily:"'JetBrains Mono',monospace",fontSize:'11px',fontWeight:600,color:'#fff',background:c.color,borderRadius:'6px',padding:'3px 9px'};}
+      selHasDesc=!!sel.desc;descNodes=sel.desc?this.mdToNodes(sel.desc):null;
+      const out=edges.filter(e=>e.from===sel.id),inc=edges.filter(e=>e.to===sel.id);
+      const itemStyle={display:'flex',alignItems:'center',gap:'8px',padding:'8px 10px',borderRadius:'8px',cursor:'pointer',border:'1px solid var(--line)',background:'var(--surface-2)',marginBottom:'5px'};
+      const mk=(label,arr,color)=>arr.length?{key:label,label,color,items:arr.map((e,i)=>{const oid=e.from===sel.id?e.to:e.from;const o=byId(oid);return {key:label+i,title:o?o.title:('\u26a0 '+oid+' (missing)'),kindLabel:o?this.KIND[o.kind].label:'missing',glyphStyle:o?this.glyphStyle(o.kind,9):{width:'9px',height:'9px',background:'var(--c-claim)',transform:'rotate(45deg)'},style:itemStyle,onClick:o?()=>this.select(oid):null};})}:null;
+      linkGroups=[mk('causes \u2192',out.filter(e=>e.type==='causes'),this.REL.causes.color),mk('\u2190 caused by',inc.filter(e=>e.type==='causes'),this.REL.causes.color),mk('supports \u2192',out.filter(e=>e.type==='supports'),this.REL.supports.color),mk('\u2190 supported by',inc.filter(e=>e.type==='supports'),this.REL.supports.color),mk('contradicts \u2297',out.concat(inc).filter(e=>e.type==='contradicts'),this.REL.contradicts.color),mk('involves',out.filter(e=>e.type==='involves'),this.REL.involves.color),mk('\u2190 referenced by',inc.filter(e=>e.type==='involves'),this.REL.involves.color)].filter(Boolean);
+      selHasLinks=linkGroups.length>0;
+      attachedDocs=(sel.docs||[]).map((id,i)=>{const o=byId(id);return {key:i,title:o?o.title:('\u26a0 '+id+' (broken link)'),glyphStyle:o?this.glyphStyle(o.kind,9):{width:'9px',height:'9px',background:'var(--c-claim)',transform:'rotate(45deg)'},style:{display:'flex',alignItems:'center',gap:'8px',padding:'8px 10px',borderRadius:'8px',cursor:'pointer',border:'1px solid var(--line)',background:'var(--surface-2)',marginBottom:'5px'},onClick:o?()=>this.select(id):null};});
+      selHasDocs=attachedDocs.length>0;
+      selTags=(sel.tags||[]).map((t,i)=>({key:i,t}));selHasTags=selTags.length>0;
+      if(sel.problem)selProblems.push({key:'p',msg:sel.problem});(sel.docs||[]).forEach(id=>{if(!byId(id))selProblems.push({key:'d'+id,msg:'Broken document link: \u201c'+id+'\u201d.'});});selHasProblem=selProblems.length>0;
+    }
+
+    // library
+    const typeOrder=['event','document','entity','concept','claim'];
+    const counts={all:nodes.length};typeOrder.forEach(k=>counts[k]=nodes.filter(n=>n.kind===k).length);
+    let libRows=nodes.filter(n=>(S.libFilter==='all'||n.kind===S.libFilter)&&matches(n)).slice();
+    libRows.sort((a,b)=>{if(S.libSort==='title')return a.title.localeCompare(b.title);if(S.libSort==='modified')return (b.modified||'').localeCompare(a.modified||'');const av=(a.start==null||isNaN(a.start))?Infinity:a.start,bv=(b.start==null||isNaN(b.start))?Infinity:b.start;return av-bv;});
+    const cardBase={background:'var(--surface)',border:'1px solid var(--line)',borderRadius:'12px',padding:'14px 15px',cursor:'pointer'};
+    const libItems=libRows.map(n=>({key:n.id,id:n.id,title:n.title,kindLabel:this.KIND[n.kind].label,dateText:n.dateText||'\u2014',excerpt:(n.desc||'').replace(/[*`#]/g,''),glyphStyle:this.glyphStyle(n.kind,11),color:'var('+this.KIND[n.kind].cssvar+')',hasProblem:!!n.problem,onClick:()=>this.select(n.id),style:Object.assign({},cardBase,{boxShadow:(sel&&sel.id===n.id)?'0 0 0 2px var('+this.KIND[n.kind].cssvar+')':'0 1px 2px var(--shadow)'})}));
+    const chipBtn=(active,color)=>({display:'inline-flex',alignItems:'center',gap:'7px',height:'32px',padding:'0 12px',borderRadius:'8px',border:'1px solid '+(active?'transparent':'var(--line)'),background:active?'var(--ink)':'var(--surface)',color:active?'var(--bg)':'var(--ink-2)',fontWeight:active?600:500,fontSize:'12px',cursor:'pointer'});
+    const filterChips=[{key:'all',label:'All',count:counts.all,color:null}].concat(typeOrder.map(k=>({key:k,label:this.KIND[k].label,count:counts[k],color:'var('+this.KIND[k].cssvar+')'}))).map(c=>({key:c.key,label:c.label,count:c.count,onClick:()=>this.setState({libFilter:c.key}),style:chipBtn(S.libFilter===c.key,c.color),dotStyle:c.color?{width:'9px',height:'9px',borderRadius:'2px',background:c.color,flex:'none'}:{display:'none'}}));
+    const segBtn=(active)=>({height:'28px',padding:'0 12px',border:'none',borderRadius:'6px',background:active?'var(--surface)':'transparent',color:active?'var(--ink)':'var(--ink-2)',fontWeight:active?700:500,fontSize:'12px',cursor:'pointer'});
+    const sortOptions=[{key:'date',label:'Date'},{key:'title',label:'Title'},{key:'modified',label:'Modified'}].map(o=>({key:o.key,label:o.label,onClick:()=>this.setState({libSort:o.key}),style:segBtn(S.libSort===o.key)}));
+
+    // problems (global)
+    const problems=[];nodes.forEach(n=>{if(n.problem)problems.push({key:n.id,nodeTitle:n.title,kindLabel:this.KIND[n.kind].label,msg:n.problem,onClick:()=>this.setState({selectedId:n.id,view:'timeline'})});});
+    edges.forEach((e,i)=>{if(!byId(e.to)){const src=byId(e.from);problems.push({key:'be'+i,nodeTitle:src?src.title:e.from,kindLabel:'link',msg:'Broken link \u2192 \u201c'+e.to+'\u201d (target node missing).',onClick:src?()=>this.setState({selectedId:e.from,view:'timeline'}):null});}});
+    nodes.forEach(n=>{if(['event','document','claim','concept'].indexOf(n.kind)>=0&&(n.start==null||isNaN(n.start))&&n.dateText&&!n.problem)problems.push({key:'nd'+n.id,nodeTitle:n.title,kindLabel:this.KIND[n.kind].label,msg:'Date could not be parsed.',onClick:()=>this.setState({selectedId:n.id,view:'timeline'})});});
+
+    // editing
+    const isEditing=!!(S.editing&&S.editing.open);
+    let edHeading='',edTitleLabel='',edTitlePlaceholder='',edDatePlaceholder='',edTitle='',edDateText='',edDesc='',edTags='',edUrl='',edApprox=false,edShowDate=false,edShowApprox=false,edShowConfidence=false,edShowEntity=false,edShowUrl=false,edHasDatePreview=false,edPreviewText='',edPreviewStyle={},edKindOptions=[],edConfOptions=[],edEntityOptions=[],edLinkTypeOptions=[],edLinkQuery='',edHasSuggest=false,edLinkSuggest=[],edHasLinks=false,edLinks=[],edApproxStyle={},edApproxBox={};
+    const edLabelStyle={fontSize:'11px',textTransform:'uppercase',letterSpacing:'0.07em',color:'var(--ink-3)',fontWeight:600,marginBottom:'8px'};
+    const edInputStyle={width:'100%',height:'40px',padding:'0 12px',border:'1px solid var(--line)',borderRadius:'9px',background:'var(--bg)',color:'var(--ink)',fontSize:'14px',outline:'none',fontFamily:'inherit'};
+    if(isEditing){const d=S.editing.draft;edHeading=S.editing.id==='new'?'New node':'Edit node';
+      edShowDate=['event','document','concept','claim'].indexOf(d.kind)>=0;edShowApprox=['event','concept','claim'].indexOf(d.kind)>=0;edShowConfidence=d.kind==='claim';edShowEntity=d.kind==='entity';edShowUrl=d.kind==='document';
+      edTitleLabel=d.kind==='claim'?'Statement':'Title';edTitlePlaceholder=d.kind==='claim'?'State the assertion under investigation\u2026':'Name this '+d.kind+'\u2026';edDatePlaceholder='e.g.  Oct 1962  \u00b7  c. 1960s  \u00b7  2600 BC  \u00b7  1948\u20131949';
+      edTitle=d.title;edDateText=d.dateText;edDesc=d.desc;edTags=d.tags;edUrl=d.url;edApprox=d.approx;edLinkQuery=d.linkQuery;
+      const pv=d.dateText?this.parseDate(d.dateText):null;edHasDatePreview=!!pv;if(pv){if(pv.ok){edPreviewText='\u2192 '+pv.display+(d.approx?'  (approx)':'');edPreviewStyle={fontFamily:"'JetBrains Mono',monospace",fontSize:'12px',color:'var(--c-event)',background:'var(--c-event-bg)',border:'1px solid var(--c-event)',borderRadius:'7px',padding:'4px 10px'};}else{edPreviewText='\u26a0 '+pv.error;edPreviewStyle={fontFamily:"'JetBrains Mono',monospace",fontSize:'12px',color:'var(--c-claim)',background:'var(--c-claim-bg)',border:'1px solid var(--c-claim)',borderRadius:'7px',padding:'4px 10px'};}}
+      const optBtn=(active,color)=>({display:'inline-flex',alignItems:'center',gap:'6px',height:'34px',padding:'0 13px',borderRadius:'8px',border:'1px solid '+(active?(color||'var(--accent)'):'var(--line)'),background:active?(color?color+'22':'var(--surface-2)'):'var(--surface)',color:active?(color||'var(--ink)'):'var(--ink-2)',fontWeight:active?600:500,fontSize:'13px',cursor:'pointer',fontFamily:'inherit'});
+      edKindOptions=['event','document','entity','concept','claim'].map(k=>({key:k,label:this.KIND[k].label,onClick:()=>this.onEdKind(k),style:optBtn(d.kind===k,'var('+this.KIND[k].cssvar+')'),dotStyle:this.glyphStyle(k,9)}));
+      edConfOptions=['established','likely','disputed','speculative'].map(k=>({key:k,label:this.CONF[k].label,onClick:()=>this.onEdConf(k),style:optBtn(d.confidence===k,this.CONF[k].color)}));
+      edEntityOptions=['person','org','place'].map(k=>({key:k,label:k.charAt(0).toUpperCase()+k.slice(1),onClick:()=>this.onEdEntity(k),style:optBtn(d.entityKind===k,null)}));
+      edLinkTypeOptions=['causes','supports','involves','contradicts'].map(k=>({key:k,label:k,onClick:()=>this.onEdLinkType(k),style:optBtn(d.linkType===k,this.REL[k].color)}));
+      const lq=(d.linkQuery||'').trim().toLowerCase();if(lq){edLinkSuggest=nodes.filter(n=>n.id!==S.editing.id&&n.title.toLowerCase().indexOf(lq)>=0).slice(0,6).map(n=>({key:n.id,title:n.title,kindLabel:this.KIND[n.kind].label,glyphStyle:this.glyphStyle(n.kind,9),onClick:()=>this.onEdAddLink(n.id)}));}edHasSuggest=edLinkSuggest.length>0;
+      edLinks=d.links.map((l,i)=>{const o=byId(l.to);return {key:i,title:o?o.title:l.to,relLabel:l.type,relColor:this.REL[l.type].color,onRemove:()=>this.onEdRemoveLink(i)};});edHasLinks=edLinks.length>0;
+      edApproxStyle={display:'inline-flex',alignItems:'center',gap:'7px',height:'30px',padding:'0 11px',borderRadius:'8px',border:'1px solid var(--line)',background:d.approx?'var(--surface-2)':'var(--surface)',color:'var(--ink-2)',fontSize:'12px',cursor:'pointer',fontFamily:'inherit'};
+      edApproxBox={width:'13px',height:'13px',borderRadius:'4px',border:'1px solid var(--line-strong)',background:d.approx?'var(--accent)':'transparent',flex:'none'};
+    }
+
+    const segBtnTop=(active)=>({height:'28px',padding:'0 14px',border:'none',borderRadius:'6px',background:active?'var(--surface)':'transparent',color:active?'var(--ink)':'var(--ink-2)',fontWeight:active?700:500,fontSize:'13px',cursor:'pointer',fontFamily:'inherit'});
+    const iconBtn={height:'34px',minWidth:'34px',padding:'0 10px',border:'1px solid var(--line)',borderRadius:'9px',background:'var(--surface)',color:'var(--ink)',fontSize:'15px',cursor:'pointer',display:'inline-flex',alignItems:'center',justifyContent:'center',gap:'6px',fontFamily:'inherit'};
+    const iconBtnSm={width:'28px',height:'28px',padding:'0',border:'1px solid var(--line)',borderRadius:'7px',background:'var(--surface)',color:'var(--ink-2)',fontSize:'12px',cursor:'pointer',display:'inline-flex',alignItems:'center',justifyContent:'center'};
+    const ghostBtn={height:'28px',padding:'0 12px',border:'1px solid var(--line)',borderRadius:'7px',background:'var(--surface)',color:'var(--ink)',fontSize:'12px',fontWeight:600,cursor:'pointer',fontFamily:'inherit'};
+    const problemsBtn={height:'34px',padding:'0 12px',border:'1px solid var(--line)',borderRadius:'9px',background:'var(--surface)',color:'var(--ink-2)',fontSize:'13px',fontWeight:500,cursor:'pointer',display:'inline-flex',alignItems:'center',gap:'8px',fontFamily:'inherit'};
+
+    return {
+      rootRef:this.rootRef,canvasRef:this.canvasRef,fpsRef:this.fpsRef,
+      vaultName:'cold-war.vault',themeLabel:S.theme==='light'?'\u263e Dark':'\u2600 Light',
+      onToggleTheme:this.onToggleTheme,onTimeline:this.onTimeline,onLibraryV:this.onLibraryV,
+      isTimeline:S.view==='timeline',isLibrary:S.view==='library',screenLabel:S.view==='timeline'?'Timeline':'Library',
+      search:S.search,onSearch:this.onSearch,onNew:this.onNew,
+      zoomIn:this.zoomIn,zoomOut:this.zoomOut,fitAll:this.fitAll,zoomLabel:(p>=1?Math.round(p):p.toFixed(1))+' px/yr',
+      tlBtnStyle:segBtnTop(S.view==='timeline'),libBtnStyle:segBtnTop(S.view==='library'),
+      iconBtn,iconBtnSm,ghostBtn,problemsBtn,
+      onToggleProblems:this.onToggleProblems,hasProblems:problems.length>0,problemCount:problems.length,problems,showProblems:S.showProblems,
+      ticks,axisStyle,axisCapStyle,axisCapTopStyle,eraBands,claimMarks,chips,clusters,showClusters,showChips,edgesEl,showEdges,
+      panHint:'drag to pan \u00b7 scroll to zoom \u00b7 \u2190 \u2192 + \u2212',devMode:true,
+      showDetail,selKindLabel,selColor,selKindGlyph,selTitle,onInlineTitle:this.onInlineTitle,
+      selHasDate,selDateText,selFuzzy,selIsClaim,selConfLabel,selConfStyle,selHasProblem,selProblems,
+      selHasDesc,descNodes,selHasLinks,linkGroups,selHasDocs,attachedDocs,selHasTags,selTags,
+      onEditSel:this.onEditSel,onCloseDetail:this.onCloseDetail,onDeleteSel:this.onDeleteSel,
+      filterChips,sortOptions,libItems,
+      isEditing,edHeading,edLabelStyle,edInputStyle,edTitleLabel,edTitlePlaceholder,edDatePlaceholder,
+      edTitle,onEdTitle:this.onEdTitle,edShowDate,edDateText,onEdDate:this.onEdDate,edHasDatePreview,edPreviewText,edPreviewStyle,
+      edShowApprox,onToggleApprox:this.onToggleApprox,edApproxStyle,edApproxBox,
+      edShowConfidence,edConfOptions,edShowEntity,edEntityOptions,edShowUrl,edUrl,onEdUrl:this.onEdUrl,
+      edDesc,onEdDesc:this.onEdDesc,edTags,onEdTags:this.onEdTags,edKindOptions,
+      edLinkTypeOptions,edLinkQuery,onEdLinkQuery:this.onEdLinkQuery,edHasSuggest,edLinkSuggest,edHasLinks,edLinks,
+      onEdSave:this.onEdSave,onEdCancel:this.onEdCancel,onEdBackdrop:this.onEdBackdrop,stop:this.stop
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -39,20 +39,97 @@ function buildValue(y: number, m: number | null, d: number | null): string {
   return `${ys}-${pad2(m + 1)}-${pad2(d)}`;
 }
 
+// ── Per-precision mask config ──────────────────────────────────────────────
+const MASKS: Record<Precision, string> = {
+  day:   "__-__-____",  // DD-MM-YYYY
+  month: "__-____",     // MM-YYYY
+  year:  "____",        // YYYY
+};
+
+// Digit-slot indices inside the mask string
+const DIGIT_POS: Record<Precision, number[]> = {
+  day:   [0, 1, 3, 4, 6, 7, 8, 9],
+  month: [0, 1, 3, 4, 5, 6],
+  year:  [0, 1, 2, 3],
+};
+
+const MAX_DIGITS: Record<Precision, number> = { day: 8, month: 6, year: 4 };
+
+function digitsToMask(digits: string, prec: Precision): string {
+  switch (prec) {
+    case "day": {
+      const d = digits.slice(0, 8);
+      return [d[0]??'_', d[1]??'_', '-', d[2]??'_', d[3]??'_', '-', d[4]??'_', d[5]??'_', d[6]??'_', d[7]??'_'].join('');
+    }
+    case "month": {
+      const d = digits.slice(0, 6);
+      return [d[0]??'_', d[1]??'_', '-', d[2]??'_', d[3]??'_', d[4]??'_', d[5]??'_'].join('');
+    }
+    case "year": {
+      const d = digits.slice(0, 4);
+      return [d[0]??'_', d[1]??'_', d[2]??'_', d[3]??'_'].join('');
+    }
+  }
+}
+
+function valueToDisplay(v: string): string {
+  if (!v) return "";
+  const p = parseValue(v);
+  if (!p) return "";
+  switch (p.precision) {
+    case "day": {
+      const dd = pad2(p.d!); const mm = pad2(p.m! + 1); const yyyy = String(Math.abs(p.y)).padStart(4,"0");
+      return `${dd}-${mm}-${yyyy}`;
+    }
+    case "month": {
+      const mm = pad2(p.m! + 1); const yyyy = String(Math.abs(p.y)).padStart(4,"0");
+      return `${mm}-${yyyy}`;
+    }
+    case "year":
+      return String(Math.abs(p.y)).padStart(4, "0");
+  }
+}
+
+function buildFromDigits(digits: string, prec: Precision): string | null {
+  if (digits.length < MAX_DIGITS[prec]) return null;
+  switch (prec) {
+    case "day": {
+      // digits = D D M M Y Y Y Y
+      const v = `${digits.slice(4,8)}-${digits.slice(2,4)}-${digits.slice(0,2)}`;
+      return parseValue(v) ? v : null;
+    }
+    case "month": {
+      // digits = M M Y Y Y Y
+      const v = `${digits.slice(2,6)}-${digits.slice(0,2)}`;
+      return parseValue(v) ? v : null;
+    }
+    case "year": {
+      const v = digits.slice(0, 4);
+      return parseValue(v) ? v : null;
+    }
+  }
+}
+
 export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) {
   const today = new Date();
   const [open, setOpen]           = useState(false);
-  const [precision, setPrecision] = useState<Precision>("day");
-  const [view, setView]           = useState<ViewLevel>("day");
+  const [precision, setPrecision] = useState<Precision>(() => parseValue(value)?.precision ?? "day");
+  const [view, setView]           = useState<ViewLevel>(() => parseValue(value)?.precision ?? "day");
   const [viewYear, setViewYear]   = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const containerRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
-  // Local text draft — user may type an incomplete or invalid string mid-edit.
-  const [draft, setDraft] = useState(value);
-  useEffect(() => { setDraft(value); }, [value]);
+  const [draft, setDraft] = useState(() => valueToDisplay(value) || MASKS[parseValue(value)?.precision ?? "day"]);
+
+  // Sync precision + draft when value changes externally (e.g. form hydration)
+  useEffect(() => {
+    const p = parseValue(value);
+    const prec = p?.precision ?? "day";
+    setPrecision(prec);
+    setDraft(valueToDisplay(value) || MASKS[prec]);
+  }, [value]);
 
   const parsed = parseValue(value);
 
@@ -65,26 +142,63 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
     setOpen(true);
   };
 
-  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const v = e.target.value;
-    setDraft(v);
-    if (parseValue(v)) onChange(v);
+  const handlePrecisionChange = (p: Precision) => {
+    setPrecision(p);
+    setView(p as ViewLevel);
+    // Clear draft to new precision's empty mask; value stays until user picks
+    setDraft(MASKS[p]);
   };
 
-  const handleTextBlur = () => {
-    if (!draft) { onChange(""); return; }
-    const p = parseValue(draft);
-    if (p) {
-      const norm = buildValue(p.y, p.m, p.d);
-      setDraft(norm);
-      onChange(norm);
-    } else {
-      // Revert to last valid value
-      setDraft(value);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      const cur = draft.replace(/[^0-9]/g, "");
+      if (cur.length >= MAX_DIGITS[precision]) return;
+      const next = cur + e.key;
+      setDraft(digitsToMask(next, precision));
+      const built = buildFromDigits(next, precision);
+      if (built) onChange(built);
+      const dpos = DIGIT_POS[precision];
+      const cursorPos = dpos[next.length] ?? dpos[dpos.length - 1] + 1;
+      requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursorPos, cursorPos));
+    } else if (e.key === "Backspace") {
+      e.preventDefault();
+      const cur = draft.replace(/[^0-9]/g, "");
+      if (!cur) return;
+      const next = cur.slice(0, -1);
+      setDraft(next.length ? digitsToMask(next, precision) : MASKS[precision]);
+      if (!next.length) onChange("");
+      const dpos = DIGIT_POS[precision];
+      const cursorPos = dpos[next.length] ?? 0;
+      requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursorPos, cursorPos));
     }
   };
 
-  // Position the portaled popover under the input; flip up if it would overflow.
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const digits = e.clipboardData.getData("text").replace(/[^0-9]/g, "").slice(0, MAX_DIGITS[precision]);
+    if (!digits) return;
+    setDraft(digitsToMask(digits, precision));
+    const built = buildFromDigits(digits, precision);
+    if (built) onChange(built);
+  };
+
+  const handleTextBlur = () => {
+    const digits = draft.replace(/[^0-9]/g, "");
+    if (!digits) { onChange(""); setDraft(MASKS[precision]); return; }
+    const built = buildFromDigits(digits, precision);
+    if (built) {
+      setDraft(valueToDisplay(built) || MASKS[precision]);
+      onChange(built);
+    } else {
+      setDraft(valueToDisplay(value) || MASKS[precision]);
+    }
+  };
+
+  // Position portaled popover under input; flip up if it would overflow.
   useLayoutEffect(() => {
     if (!open || !containerRef.current) return;
     const r = containerRef.current.getBoundingClientRect();
@@ -111,7 +225,6 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
     const idx = VIEW_STACK.indexOf(view);
     if (idx < VIEW_STACK.length - 1) setView(VIEW_STACK[idx + 1]);
   };
-
   const canZoomOut = VIEW_STACK.indexOf(view) < VIEW_STACK.length - 1;
 
   const prevPeriod = () => {
@@ -128,9 +241,9 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
   };
 
   // ── grid data ──
-  const decadeStart    = Math.floor(viewYear / 10) * 10;
-  const yearGridItems  = Array.from({ length: 12 }, (_, i) => decadeStart - 1 + i);
-  const centuryStart   = Math.floor(viewYear / 100) * 100;
+  const decadeStart     = Math.floor(viewYear / 10) * 10;
+  const yearGridItems   = Array.from({ length: 12 }, (_, i) => decadeStart - 1 + i);
+  const centuryStart    = Math.floor(viewYear / 100) * 100;
   const decadeGridItems = Array.from({ length: 12 }, (_, i) => (centuryStart - 10) + i * 10);
 
   const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
@@ -140,10 +253,7 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
 
   // ── selection ──
-  const pickDay = (day: number) => {
-    onChange(buildValue(viewYear, viewMonth, day));
-    setOpen(false);
-  };
+  const pickDay = (day: number) => { onChange(buildValue(viewYear, viewMonth, day)); setOpen(false); };
   const pickMonth = (m: number) => {
     setViewMonth(m);
     if (precision === "month") { onChange(buildValue(viewYear, m, null)); setOpen(false); }
@@ -165,41 +275,39 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
   };
 
   const h = (inputStyle?.height as number | undefined) ?? 40;
+  const maskPlaceholder = placeholder ?? MASKS[precision];
 
   return (
     <div ref={containerRef} style={{ position: "relative", flex: 1 }}>
       <div style={{ display: "flex", gap: 6 }}>
-        {/* Text input — direct typing, placeholder shows the expected format */}
         <input
+          ref={inputRef}
           type="text"
-          value={draft}
-          onChange={handleTextChange}
+          inputMode="numeric"
+          value={draft === MASKS[precision] ? "" : draft}
+          placeholder={maskPlaceholder}
+          onChange={() => {}}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           onBlur={handleTextBlur}
-          placeholder={placeholder ?? "YYYY-MM-DD"}
+          onFocus={(e) => {
+            if (!draft || draft === MASKS[precision]) setDraft(MASKS[precision]);
+            const digits = draft.replace(/[^0-9]/g, "");
+            const dpos = DIGIT_POS[precision];
+            const p = dpos[digits.length] ?? 0;
+            requestAnimationFrame(() => e.target.setSelectionRange(p, p));
+          }}
           style={{
-            flex: 1,
-            height: h,
-            padding: "0 12px",
-            border: "1px solid var(--line)",
-            borderRadius: 9,
-            background: "var(--bg)",
-            color: "var(--ink)",
-            fontSize: 14,
-            fontFamily: "'JetBrains Mono', monospace",
-            boxSizing: "border-box",
-            outline: "none",
+            flex: 1, height: h, padding: "0 12px",
+            border: "1px solid var(--line)", borderRadius: 9,
+            background: "var(--bg)", color: "var(--ink)",
+            fontSize: 14, fontFamily: "'JetBrains Mono', monospace",
+            boxSizing: "border-box", outline: "none",
           }}
         />
-        {/* Calendar picker trigger */}
-        <button
-          type="button"
-          onClick={handleOpen}
-          title="Pick from calendar"
-          style={iconBtn(h, 36)}
-        >
+        <button type="button" onClick={handleOpen} title="Pick from calendar" style={iconBtn(h, 36)}>
           <CalendarIcon />
         </button>
-        {/* Clear */}
         {value && (
           <button type="button" onClick={() => { onChange(""); setDraft(""); }} title="Clear" style={iconBtn(h, 30)}>
             ✕
@@ -216,43 +324,37 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
           {/* Precision selector */}
           <div style={{ display: "flex", gap: 4, marginBottom: 10 }}>
             {(["day","month","year"] as Precision[]).map(p => (
-              <button key={p} type="button"
-                onClick={() => { setPrecision(p); setView(p as ViewLevel); }}
-                style={{
-                  flex: 1, height: 26,
-                  border: `1px solid ${precision === p ? "var(--accent)" : "var(--line)"}`,
-                  borderRadius: 6,
-                  background: precision === p ? "color-mix(in srgb, var(--accent) 12%, transparent)" : "var(--surface)",
-                  color: precision === p ? "var(--accent)" : "var(--ink-3)",
-                  fontWeight: precision === p ? 700 : 400, fontSize: 11,
-                  cursor: "pointer", fontFamily: "inherit",
-                }}
-              >
+              <button key={p} type="button" onClick={() => handlePrecisionChange(p)} style={{
+                flex: 1, height: 26,
+                border: `1px solid ${precision === p ? "var(--accent)" : "var(--line)"}`,
+                borderRadius: 6,
+                background: precision === p ? "color-mix(in srgb, var(--accent) 12%, transparent)" : "var(--surface)",
+                color: precision === p ? "var(--accent)" : "var(--ink-3)",
+                fontWeight: precision === p ? 700 : 400, fontSize: 11,
+                cursor: "pointer", fontFamily: "inherit",
+              }}>
                 {p === "day" ? "Full date" : p === "month" ? "Month" : "Year"}
               </button>
             ))}
           </div>
 
-          {/* Nav bar — shared across all views */}
+          {/* Nav bar */}
           <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
             <button onClick={prevPeriod} style={navBtn}>‹</button>
-            <button
-              type="button"
-              onClick={canZoomOut ? zoomOut : undefined}
+            <button type="button" onClick={canZoomOut ? zoomOut : undefined}
               title={canZoomOut ? "Zoom out" : undefined}
               style={{
                 flex: 1, height: 28, border: "none", borderRadius: 6,
                 background: canZoomOut ? "var(--surface-2)" : "transparent",
                 color: "var(--ink)", fontWeight: 700, fontSize: 13,
                 cursor: canZoomOut ? "pointer" : "default", fontFamily: "inherit",
-              }}
-            >
+              }}>
               {headerLabel()}
             </button>
             <button onClick={nextPeriod} style={navBtn}>›</button>
           </div>
 
-          {/* ── DAY grid ── */}
+          {/* DAY grid */}
           {view === "day" && (
             <>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 1, marginBottom: 2 }}>
@@ -280,7 +382,7 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
             </>
           )}
 
-          {/* ── MONTH grid ── */}
+          {/* MONTH grid */}
           {view === "month" && (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
               {MONTHS_SHORT.map((name, m) => {
@@ -301,7 +403,7 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
             </div>
           )}
 
-          {/* ── YEAR grid ── */}
+          {/* YEAR grid */}
           {view === "year" && (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4 }}>
               {yearGridItems.map(y => {
@@ -323,7 +425,7 @@ export function DatePicker({ value, onChange, placeholder, inputStyle }: Props) 
             </div>
           )}
 
-          {/* ── DECADE grid ── */}
+          {/* DECADE grid */}
           {view === "decade" && (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
               {decadeGridItems.map(ds => {

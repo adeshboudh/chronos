@@ -23,6 +23,7 @@ export interface Band {
   lane: number;  // 0-based
   fuzzy: boolean;
   ongoing: boolean;
+  nextX0?: number; // px start of the next band sharing this lane, if any — caps render width
 }
 
 export interface ClusterPill {
