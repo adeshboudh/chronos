@@ -18,7 +18,7 @@ pub fn emit_changed(app: &tauri::AppHandle, changed: Vec<String>, removed: Vec<S
 }
 
 pub fn emit_problems(app: &tauri::AppHandle, h: &crate::state::VaultHandle) {
-    let problems = h.index.lock().unwrap().list_problems().unwrap_or_default();
+    let problems = h.index.lock().list_problems().unwrap_or_default();
     let errors = problems
         .iter()
         .filter(|p| p.severity == chronos_core::Severity::Error)

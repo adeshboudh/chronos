@@ -33,10 +33,14 @@ export function useOpenVault() {
   });
 }
 
-export function useListNodes(kind?: string) {
+// Default limit is high enough to return the whole vault in one page: callers
+// (Library, Sidebar/StatusBar counts, EditModal link typeahead) all expect the
+// full set, and the backend's 200 default was silently truncating them. Library
+// virtualizes the render, so a large page is cheap.
+export function useListNodes(kind?: string, limit = 100_000) {
   return useQuery({
-    queryKey: keys.list(kind),
-    queryFn: () => unwrap(commands.listNodes(kind ?? null, null, null, null)),
+    queryKey: keys.list(kind, `lim:${limit}`),
+    queryFn: () => unwrap(commands.listNodes(kind ?? null, null, limit, null)),
   });
 }
 
@@ -64,6 +68,7 @@ export function useUpsert() {
       if (!vars.dryRun) {
         qc.setQueryData(keys.node(detail.id), detail);
         qc.invalidateQueries({ queryKey: ["list"] });
+        qc.invalidateQueries({ queryKey: ["timeline"] });
       }
     },
   });
@@ -76,6 +81,7 @@ export function useDelete() {
     onSuccess: (report) => {
       qc.removeQueries({ queryKey: keys.node(report.id) });
       qc.invalidateQueries({ queryKey: ["list"] });
+      qc.invalidateQueries({ queryKey: ["timeline"] });
     },
   });
 }

@@ -118,32 +118,45 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
         EntityType::Party,
         EntityType::Institution,
     ];
+    let year_lo = if cfg.bce { YEAR_LO } else { 1 };
     for i in 0..ENTITY_POOL {
         let entity_type = types[r.pick(types.len())];
+        // Give every entity a birth/death span so lifespans render on the timeline.
+        let birth = r.range_i64(year_lo, YEAR_HI - 100);
+        let death = birth + r.range_i64(35, 90);
         nodes.push(Node::Entity(Entity {
             id: entity_id(i),
             name: format!("Entity {i:03}"),
             aliases: vec![],
             entity_type,
-            birth_date: None,
-            death_date: None,
+            birth_date: Some(chronos_core::Edtf::parse(&fmt_year(birth)).expect("birth parses")),
+            death_date: Some(chronos_core::Edtf::parse(&fmt_year(death)).expect("death parses")),
             tags: vec![],
             links: vec![],
             body: format!("Synthetic entity {i}.\n"),
+            color: None,
             extra: Default::default(),
         }));
     }
 
-    // Concept pool.
+    // Concept pool — dated eras (some open-ended) so they render as era bands.
     for i in 0..CONCEPT_POOL {
+        let start = r.range_i64(year_lo, YEAR_HI - 50);
+        let open = r.chance(25);
+        let end = start + r.range_i64(50, 600);
         nodes.push(Node::Concept(Concept {
-            date: None,
-            end_date: None,
+            date: Some(chronos_core::Edtf::parse(&fmt_year(start)).expect("concept start parses")),
+            end_date: if open {
+                None
+            } else {
+                Some(chronos_core::Edtf::parse(&fmt_year(end.min(YEAR_HI))).expect("concept end parses"))
+            },
             id: concept_id(i),
             name: format!("Concept {i:03}"),
             tags: vec![],
             links: vec![],
             body: format!("Synthetic concept {i}.\n"),
+            color: None,
             extra: Default::default(),
         }));
     }
@@ -171,6 +184,7 @@ pub fn generate(cfg: &GenConfig) -> GenPlan {
             concepts,
             links: vec![], // populated in Task 5
             body: format!("Synthetic event {i} for the M1 spike.\n"),
+            color: None,
             extra: Default::default(),
         });
     }

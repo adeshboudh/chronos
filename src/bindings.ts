@@ -71,14 +71,6 @@ async deleteNode(id: string) : Promise<Result<DeleteReport, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
-},
-async attachFile(nodeId: string, srcPath: string) : Promise<Result<NodeDetail, ApiError>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("attach_file", { nodeId, srcPath }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
 }
 }
 
@@ -119,16 +111,16 @@ export type DraftClaim = { id: string | null; statement: string;
  * Defaults to `ClaimStatus::Open` in `into_node()` when `None`, because
  * `Claim::status` is required (non-`Option`).
  */
-status: ClaimStatus | null; date: string | null; tags?: string[]; links?: Link[]; body?: string }
-export type DraftConcept = { id: string | null; name: string; date: string | null; end_date: string | null; tags?: string[]; links?: Link[]; body?: string }
-export type DraftDocument = { id: string | null; title: string; url?: string | null; archived_url?: string | null; file_path?: string | null; published_date?: string | null; source?: string | null; tags?: string[]; links?: Link[]; body?: string }
+status: ClaimStatus | null; date: string | null; tags?: string[]; links?: Link[]; body?: string; color?: string | null }
+export type DraftConcept = { id: string | null; name: string; date: string | null; end_date: string | null; tags?: string[]; links?: Link[]; body?: string; color?: string | null }
+export type DraftDocument = { id: string | null; title: string; url?: string | null; archived_url?: string | null; file_path?: string | null; published_date?: string | null; source?: string | null; tags?: string[]; links?: Link[]; body?: string; color?: string | null }
 export type DraftEntity = { id: string | null; name: string; aliases?: string[]; 
 /**
  * Defaults to `EntityType::Person` in `into_node()` when `None`, because
  * `Entity::entity_type` is required (non-`Option`).
  */
-entity_type: EntityType | null; birth_date: string | null; death_date: string | null; tags?: string[]; links?: Link[]; body?: string }
-export type DraftEvent = { id: string | null; title: string; date: EventDate; tags?: string[]; concepts?: string[]; links?: Link[]; body?: string }
+entity_type: EntityType | null; birth_date: string | null; death_date: string | null; tags?: string[]; links?: Link[]; body?: string; color?: string | null }
+export type DraftEvent = { id: string | null; title: string; date: EventDate; tags?: string[]; concepts?: string[]; links?: Link[]; body?: string; color?: string | null }
 export type EntityType = "person" | "org" | "place" | "product" | "party" | "institution"
 /**
  * §5.1 date invariant made unrepresentable-wrong by construction.
@@ -196,7 +188,12 @@ export type TimelineMark = { id: string; kind: string; title: string; sort_key: 
  * the timeline Tracks view to group events under entity rows. Filled by a
  * batched lookup after the main query, not a per-row join.
  */
-entities: string[] }
+entities: string[]; 
+/**
+ * User color override, read out of `nodes.meta.color`. None = use the
+ * kind's default color token.
+ */
+color: string | null }
 /**
  * `query_timeline` result. `truncated` is set when the safety cap clipped the
  * window (frontend should narrow the window or zoom in).

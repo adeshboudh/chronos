@@ -32,6 +32,14 @@ const ALL_RELATIONS: { rel: Relation; label: string }[] = [
   { rel: "related_to",  label: "related to" },
 ];
 
+// 16 swatches at fixed lightness/chroma, spread across the hue wheel — kept
+// distinct from the 5 kind tokens (oklch ~52-64L) so an override is visually
+// obvious against the default.
+const COLOR_SWATCHES = Array.from({ length: 16 }, (_, i) => {
+  const hue = (i * 360) / 16;
+  return `oklch(0.62 0.16 ${hue.toFixed(0)})`;
+});
+
 const KIND_FILTERS = [
   { value: null,       label: "All" },
   { value: "event",    label: "Event" },
@@ -70,6 +78,7 @@ export function EditModal() {
   const [linkQuery, setLinkQuery] = useState("");
   const [linkKindFilter, setLinkKindFilter] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [color, setColor] = useState<string | null>(null);
 
   const hydrated = useRef(false);
   const { data: existingNode } = useNode(editing?.editingId ?? null);
@@ -85,6 +94,7 @@ export function EditModal() {
     setTags(existingNode.tags.join(", "));
 
     const fm = existingNode.frontmatter as Record<string, unknown>;
+    setColor((fm.color as string | undefined) ?? null);
 
     if (existingNode.kind === "event" && existingNode.date_raw) {
       const raw = existingNode.date_raw;
@@ -185,6 +195,7 @@ export function EditModal() {
         tags: tagArr,
         links: wireLinks,
         body,
+        color,
       };
     } else if (kind === "document") {
       draft = {
@@ -196,6 +207,7 @@ export function EditModal() {
         tags: tagArr,
         links: wireLinks,
         body,
+        color,
       };
     } else if (kind === "entity") {
       draft = {
@@ -208,6 +220,7 @@ export function EditModal() {
         tags: tagArr,
         links: wireLinks,
         body,
+        color,
       };
     } else if (kind === "concept") {
       draft = {
@@ -219,6 +232,7 @@ export function EditModal() {
         tags: tagArr,
         links: wireLinks,
         body,
+        color,
       };
     } else {
       draft = {
@@ -230,6 +244,7 @@ export function EditModal() {
         tags: tagArr,
         links: wireLinks,
         body,
+        color,
       };
     }
 
@@ -699,6 +714,44 @@ export function EditModal() {
               placeholder="policy, nuclear, 1962"
               style={inputStyle}
             />
+          </div>
+
+          {/* Span/chip color override */}
+          <div>
+            <label style={labelStyle}>
+              Color
+              <span style={{ fontSize: 11, letterSpacing: 0, color: "var(--ink-3)", fontWeight: 400 }}>
+                · overrides the {kind} default
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+              {COLOR_SWATCHES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setColor(color === c ? null : c)}
+                  title={c}
+                  style={{
+                    width: 22, height: 22, borderRadius: "50%", background: c,
+                    border: color === c ? "2px solid var(--ink)" : "1px solid var(--line)",
+                    boxShadow: color === c ? "0 0 0 2px var(--surface)" : "none",
+                    cursor: "pointer", padding: 0,
+                  }}
+                />
+              ))}
+              {color && (
+                <button
+                  type="button"
+                  onClick={() => setColor(null)}
+                  style={{
+                    height: 22, padding: "0 8px", borderRadius: 11, border: "1px solid var(--line)",
+                    background: "transparent", color: "var(--ink-3)", fontSize: 11, cursor: "pointer",
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Typed links */}

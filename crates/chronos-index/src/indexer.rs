@@ -17,6 +17,7 @@ pub struct FileRecord<'a> {
     /// Vault-relative, e.g. "events/x.md".
     pub rel_path: &'a str,
     pub mtime: i64,
+    pub size: i64,
     pub content: &'a str,
 }
 
@@ -90,8 +91,8 @@ pub(crate) fn write_file_rows(
     let meta = meta_json(node).to_string();
     conn.execute(
         "INSERT INTO nodes(id, kind, title, date_raw, sort_key, sort_key_end,
-                           ongoing, precision, circa, tags, meta, file_path, mtime)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                           ongoing, precision, circa, tags, meta, file_path, mtime, size)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             node.id(),
             node.kind().as_str(),
@@ -106,6 +107,7 @@ pub(crate) fn write_file_rows(
             meta,
             rec.rel_path,
             rec.mtime,
+            rec.size,
         ],
     )?;
 
@@ -250,7 +252,7 @@ fn date_columns(
 
 /// Kind-specific JSON for the nodes.meta column (SD-6.2).
 fn meta_json(node: &Node) -> serde_json::Value {
-    match node {
+    let mut v = match node {
         Node::Event(_) => serde_json::json!({}),
         Node::Concept(c) => serde_json::json!({
             "date": c.date.as_ref().map(|d| d.raw()),
@@ -277,7 +279,11 @@ fn meta_json(node: &Node) -> serde_json::Value {
             "roles": Vec::<serde_json::Value>::new(),
         }),
         Node::Claim(c) => serde_json::json!({ "status": c.status.as_str() }),
+    };
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("color".to_string(), serde_json::json!(node.color()));
     }
+    v
 }
 
 /// Derive each entity's role periods from incoming `involves` links (with a
@@ -384,6 +390,7 @@ impl crate::schema::Index {
                     id: &entry.id,
                     rel_path: &entry.rel_path,
                     mtime: entry.mtime,
+                    size: entry.size,
                     content: &content,
                 },
             )?;
@@ -425,13 +432,13 @@ impl crate::schema::Index {
         let dups = duplicate_ids(&entries);
         let tx = self.conn.transaction()?;
 
-        // current state: file_path -> (id, mtime)
-        let mut by_path: HashMap<String, (String, i64)> = {
-            let mut stmt = tx.prepare("SELECT file_path, id, mtime FROM nodes")?;
+        // current state: file_path -> (id, mtime, size)
+        let mut by_path: HashMap<String, (String, i64, i64)> = {
+            let mut stmt = tx.prepare("SELECT file_path, id, mtime, size FROM nodes")?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
-                    (r.get::<_, String>(1)?, r.get::<_, i64>(2)?),
+                    (r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?),
                 ))
             })?;
             rows.collect::<Result<_, _>>()?
@@ -476,7 +483,9 @@ impl crate::schema::Index {
                 continue;
             }
             match by_path.remove(&entry.rel_path) {
-                Some((_, mtime)) if mtime == entry.mtime => {} // unchanged
+                // unchanged only when BOTH mtime and size match (mtime alone is
+                // too coarse — see remediation-plan #3)
+                Some((_, mtime, size)) if mtime == entry.mtime && size == entry.size => {}
                 _ => {
                     let content = fs::read_to_string(&entry.path)?;
                     let made_node = write_file_rows(
@@ -485,6 +494,7 @@ impl crate::schema::Index {
                             id: &entry.id,
                             rel_path: &entry.rel_path,
                             mtime: entry.mtime,
+                            size: entry.size,
                             content: &content,
                         },
                     )?;
@@ -693,6 +703,7 @@ mod tests {
                 id,
                 rel_path,
                 mtime: 100,
+                size: 0,
                 content,
             },
         )
@@ -904,6 +915,7 @@ mod tests {
                     id: "e",
                     rel_path: "events/e.md",
                     mtime: 1,
+                    size: 0,
                     content,
                 },
             )
@@ -950,6 +962,7 @@ mod tests {
                 id: "t",
                 rel_path: "events/t.md",
                 mtime: 1,
+                size: 0,
                 content: &std::fs::read_to_string(vault.root().join("events/t.md")).unwrap(),
             },
         )
@@ -996,6 +1009,7 @@ mod tests {
                     id,
                     rel_path: rel,
                     mtime: 1,
+                    size: 0,
                     content: &content,
                 },
             )
@@ -1044,6 +1058,7 @@ mod tests {
                     id,
                     rel_path: rel,
                     mtime: 1,
+                    size: 0,
                     content: &content,
                 },
             )
@@ -1075,6 +1090,7 @@ mod tests {
                 id: "d",
                 rel_path: "documents/d.md",
                 mtime: 1,
+                size: 0,
                 content: &content,
             },
         )

@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use chronos_core::vault::Vault;
 use chronos_index::Index;
@@ -106,7 +108,6 @@ impl AppState {
     pub fn current_vault(&self) -> Result<Arc<VaultHandle>, crate::error::ApiError> {
         self.handle
             .lock()
-            .unwrap()
             .clone()
             .ok_or(crate::error::ApiError::NoVault)
     }
@@ -114,7 +115,6 @@ impl AppState {
     pub fn vault_info(&self) -> Option<VaultInfo> {
         self.handle
             .lock()
-            .unwrap()
             .as_ref()
             .map(|h| info_for(&h.root))
     }
@@ -126,7 +126,7 @@ impl AppState {
         // Bootstrap outside the lock so slow indexing doesn't block other commands.
         let handle = VaultHandle::bootstrap(path.clone())?;
         let info = info_for(&path);
-        *self.handle.lock().unwrap() = Some(Arc::new(handle));
+        *self.handle.lock() = Some(Arc::new(handle));
         self.persist_config(Some(&path));
         tracing::info!(name = %info.name, "vault opened");
         Ok(info)

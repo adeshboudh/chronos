@@ -60,6 +60,7 @@ fn entities() -> Vec<Node> {
             tags: vec!["india".to_string(), "politics".to_string()],
             links: vec![],
             body: body.to_string(),
+            color: None,
             extra: BTreeMap::new(),
         })
     };
@@ -74,6 +75,7 @@ fn entities() -> Vec<Node> {
             tags: vec!["india".to_string(), "politics".to_string()],
             links: vec![],
             body: body.to_string(),
+            color: None,
             extra: BTreeMap::new(),
         })
     };
@@ -88,6 +90,7 @@ fn entities() -> Vec<Node> {
             tags: vec!["india".to_string()],
             links: vec![],
             body: body.to_string(),
+            color: None,
             extra: BTreeMap::new(),
         })
     };
@@ -102,6 +105,7 @@ fn entities() -> Vec<Node> {
             tags: vec!["india".to_string()],
             links: vec![],
             body: body.to_string(),
+            color: None,
             extra: BTreeMap::new(),
         })
     };
@@ -116,6 +120,7 @@ fn entities() -> Vec<Node> {
             tags: vec!["india".to_string()],
             links: vec![],
             body: body.to_string(),
+            color: None,
             extra: BTreeMap::new(),
         })
     };
@@ -315,6 +320,7 @@ fn concepts() -> Vec<Node> {
             tags: tags.into_iter().map(|s| s.to_string()).collect(),
             links: vec![],
             body: body.to_string(),
+            color: None,
             extra: BTreeMap::new(),
         })
     };
@@ -400,6 +406,7 @@ fn documents() -> Vec<Node> {
                 link("india-independence", Relation::Concerns),
             ],
             body: "Speech delivered by Nehru to the Constituent Assembly at midnight on the eve of independence. \"At the stroke of the midnight hour, when the world sleeps, India will awake to life and freedom.\"\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Document(Document {
@@ -418,6 +425,7 @@ fn documents() -> Vec<Node> {
                 link("basic-structure-doctrine", Relation::Concerns),
             ],
             body: "The supreme law of India. Came into force 1950-01-26. Longest written constitution of any sovereign nation. Drafted by the Constituent Assembly under Dr. Ambedkar's chairmanship.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Document(Document {
@@ -435,6 +443,7 @@ fn documents() -> Vec<Node> {
                 link("nuclear-deterrence-india", Relation::Concerns),
             ],
             body: "Official statement announcing the successful conduct of five nuclear tests at Pokhran. Vajpayee declared India a nuclear weapons state. Triggered international sanctions led by the US.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Document(Document {
@@ -452,6 +461,7 @@ fn documents() -> Vec<Node> {
                 link("reserve-bank-of-india", Relation::Involves),
             ],
             body: "Prime Minister Modi's surprise televised address announcing withdrawal of ₹500 and ₹1000 currency notes, effective midnight. Aimed at curbing black money, counterfeiting, and corruption.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
     ]
@@ -472,6 +482,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("india-independence", Relation::Causes)],
             body: "British India partitioned into two dominions — India and Pakistan — along religious lines per the Mountbatten Plan. Punjab and Bengal divided. 10–20 million displaced; up to 2 million killed in communal violence.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -487,6 +498,7 @@ fn events() -> Vec<Node> {
                 link("tryst-with-destiny", Relation::Concerns),
             ],
             body: "India becomes independent from British rule at midnight. Jawaharlal Nehru delivers the \"Tryst with Destiny\" speech to the Constituent Assembly.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -499,6 +511,7 @@ fn events() -> Vec<Node> {
                 link("rss", Relation::Involves),
             link("mahatma-gandhi", Relation::Involves)],
             body: "Gandhi shot three times at point-blank range by Nathuram Godse at Birla House, New Delhi. Godse, a Hindu nationalist, opposed Gandhi's stance on Partition and Muslim rights. RSS was briefly banned following the assassination.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -513,6 +526,7 @@ fn events() -> Vec<Node> {
                 link("constitution-of-india", Relation::Concerns),
             ],
             body: "Constitution of India comes into force. India becomes a sovereign, democratic republic. Dr. Rajendra Prasad becomes first President. January 26 observed as Republic Day.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -523,6 +537,7 @@ fn events() -> Vec<Node> {
             concepts: vec![],
             links: vec![link("vallabhbhai-patel", Relation::Involves)],
             body: "Sardar Patel, the Iron Man of India and architect of national integration, dies of a heart attack in Bombay. He had already unified 562 princely states before his death.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -536,6 +551,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             ],
             body: "World's largest democratic exercise at the time. 173 million eligible voters. Congress wins 364 of 489 Lok Sabha seats. Nehru returns as PM. Held in multiple phases over four months.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -548,6 +564,7 @@ fn events() -> Vec<Node> {
                 link("parliament-of-india", Relation::Involves),
             link("jawaharlal-nehru", Relation::Involves)],
             body: "Redrew state boundaries along linguistic lines following the States Reorganisation Commission report. Created Andhra Pradesh, Kerala, Karnataka; reorganized Punjab, Bombay, and others. 14 states and 6 union territories formed.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -560,6 +577,7 @@ fn events() -> Vec<Node> {
                 link("jawaharlal-nehru", Relation::Involves),
             link("nehru-death", Relation::Causes)],
             body: "China invaded disputed border areas in Ladakh and NEFA (now Arunachal Pradesh). Indian forces suffered heavy losses. China declared unilateral ceasefire. Humiliation severely damaged Nehru's standing and health.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -574,6 +592,7 @@ fn events() -> Vec<Node> {
                 link_note("lal-bahadur-shastri-pm", Relation::Causes, "succession of power"),
             ],
             body: "Nehru dies in office after a series of strokes. He had been weakened since the 1962 China war. Marked the end of an era; debate over succession galvanized Congress factions.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -586,6 +605,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("lal-bahadur-shastri", Relation::Involves)],
             body: "Shastri elected by Congress Parliamentary Party as Nehru's successor. Known for simplicity and moral authority. Led India during the 1965 Pakistan war with the slogan \"Jai Jawan Jai Kisan.\"\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -599,6 +619,7 @@ fn events() -> Vec<Node> {
                 link("pakistan", Relation::Involves),
             link("shastri-death", Relation::Causes)],
             body: "Pakistan launched Operation Gibraltar to infiltrate Kashmir. India responded with a full-scale assault across the international border toward Lahore. Ended in UN-mediated ceasefire. Tashkent Declaration signed under Soviet mediation.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -612,6 +633,7 @@ fn events() -> Vec<Node> {
                 link("indira-gandhi-first-pm", Relation::Causes),
             ],
             body: "Shastri died in Tashkent, Uzbekistan, hours after signing the Tashkent Agreement with Pakistan. Cause: cardiac arrest, though conspiracy theories persist. Sudden death triggered a succession crisis.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -624,6 +646,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("indira-gandhi", Relation::Involves)],
             body: "Elected by Congress Parliamentary Party after internal power struggle between the 'Syndicate' bosses who favoured her as a pliable figurehead. She proved far more decisive than expected.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -636,6 +659,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("indira-gandhi", Relation::Involves)],
             body: "Indira Gandhi expelled from Congress by the Syndicate; her faction (Congress-R) won majority support. The split ended the dominance of the old Congress bosses and concentrated power in Indira's hands. She won the 1971 election by a landslide on the \"Garibi Hatao\" platform.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -650,6 +674,7 @@ fn events() -> Vec<Node> {
                 link_note("pokhran-i", Relation::Causes, "military confidence boost led to nuclear programme acceleration"),
             ],
             body: "Pakistani military crackdown on East Pakistan triggered mass atrocities and 10 million refugees into India. India intervened militarily in December 1971. Pakistan surrendered on 1971-12-16; Bangladesh created. India's greatest military victory and Indira's political zenith.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -664,6 +689,7 @@ fn events() -> Vec<Node> {
                 link("pokhran-ii", Relation::Causes),
             ],
             body: "India conducted its first nuclear test — codename Smiling Buddha — at Pokhran, Rajasthan. Described officially as a \"peaceful nuclear explosion.\" Triggered US and Canadian sanctions. India became the sixth nation to test nuclear weapons.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -679,6 +705,7 @@ fn events() -> Vec<Node> {
                 link_note("janata-party-victory-1977", Relation::Causes, "backlash against Emergency excesses"),
             ],
             body: "President's Rule proclaimed on Indira Gandhi's advice after Allahabad High Court convicted her of electoral malpractice. Press censored; 110,000+ arrested under MISA; fundamental rights suspended. Sanjay Gandhi ran forced sterilization and slum demolition campaigns. Lifted before 1977 elections, which Congress lost.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -691,6 +718,7 @@ fn events() -> Vec<Node> {
                 link("indira-gandhi", Relation::Involves),
             link("janata-party", Relation::Involves)],
             body: "First-ever defeat of Congress at national level. Morarji Desai became Prime Minister. Indira Gandhi and Sanjay Gandhi lost their seats. The Janata government repealed Emergency laws but collapsed by 1979 due to internal squabbling.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -703,6 +731,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("indira-gandhi", Relation::Involves)],
             body: "Congress (I) wins 353 of 542 Lok Sabha seats in a massive landslide. Janata coalition's infighting and economic mismanagement drove voters back to Indira. Sanjay Gandhi died in a plane crash months later, June 1980.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -717,6 +746,7 @@ fn events() -> Vec<Node> {
                 link("indira-gandhi-assassination", Relation::Causes),
             ],
             body: "Indian Army stormed the Golden Temple complex in Amritsar to flush out Sikh militant leader Jarnail Singh Bhindranwale and armed cadres. Bhindranwale killed. Heavy civilian and military casualties. Deeply alienated the Sikh community across India.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -731,6 +761,7 @@ fn events() -> Vec<Node> {
                 link("rajiv-gandhi-pm", Relation::Causes),
             ],
             body: "Indira Gandhi shot 31 times by her two Sikh bodyguards — Satwant Singh and Beant Singh — in retaliation for Operation Blue Star. She was taken to AIIMS but pronounced dead. Triggered nationwide anti-Sikh pogrom.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -743,6 +774,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             ],
             body: "After Indira Gandhi's assassination, Congress-aligned mobs systematically attacked Sikh communities in Delhi and other cities. 3,000–17,000 Sikhs killed. State machinery largely complicit. Conviction of Congress leader Sajjan Kumar in 2018.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -755,6 +787,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("rajiv-gandhi", Relation::Involves)],
             body: "Sworn in hours after Indira Gandhi's death by President Zail Singh. Congress won massive 414-seat majority in December 1984 elections on sympathy wave.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -765,6 +798,7 @@ fn events() -> Vec<Node> {
             concepts: vec![],
             links: vec![],
             body: "Methyl isocyanate gas leak from Union Carbide India Limited pesticide plant in Bhopal. Killed an estimated 3,787–15,000 people immediately; 500,000+ exposed. Worst industrial disaster in history. CEO Warren Anderson fled India; never extradited.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -777,6 +811,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("rajiv-gandhi", Relation::Involves)],
             body: "Swedish Radio reported that Bofors AB paid kickbacks to Indian officials and politicians to win a ₹1,437 crore howitzer contract. Destroyed Rajiv Gandhi's \"Mr. Clean\" image. Contributed to Congress's 1989 defeat.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -791,6 +826,7 @@ fn events() -> Vec<Node> {
                 link("economic-liberalization-1991", Relation::Causes),
             ],
             body: "Rajiv Gandhi killed by LTTE suicide bomber Thenmozhi Rajaratnam (Dhanu) at an election rally in Sriperumbudur, Tamil Nadu. 14 others also died. Assassination occurred during 1991 general elections. Led to Congress sympathy win; Narasimha Rao became PM.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -804,6 +840,7 @@ fn events() -> Vec<Node> {
                 link("pv-narasimha-rao", Relation::Involves),
             ],
             body: "Finance Minister Manmohan Singh's landmark budget dismantled the License Raj: industrial licensing abolished, import tariffs slashed, foreign investment liberalized. Triggered by a balance-of-payments crisis so severe India had airlifted gold to the Bank of England. GDP growth accelerated in subsequent years.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -819,6 +856,7 @@ fn events() -> Vec<Node> {
                 link("bharatiya-janata-party", Relation::Involves),
             ],
             body: "A 16th-century mosque in Ayodhya, claimed by Hindus as the birthplace of Ram, was demolished by a mob of 150,000 kar sevaks. BJP governments in UP, MP, HP, and Rajasthan dismissed. Triggered nationwide Hindu-Muslim riots and the 1993 Bombay bombings.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -829,6 +867,7 @@ fn events() -> Vec<Node> {
             concepts: vec![],
             links: vec![link("bombay-blasts-1993", Relation::Causes)],
             body: "Communal riots in Bombay following the Babri Masjid demolition. Shiv Sena implicated in organizing attacks on Muslims. 900 killed. Srikrishna Commission report (1998) named politicians and police complicit in the violence.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -839,6 +878,7 @@ fn events() -> Vec<Node> {
             concepts: vec![],
             links: vec![],
             body: "13 coordinated explosions in Bombay killed 257 people. Orchestrated by Dawood Ibrahim's D-Company with ISI support, in retaliation for the Babri Masjid demolition and Bombay riots. India's deadliest terror attack at the time.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -853,6 +893,7 @@ fn events() -> Vec<Node> {
                 link("kargil-war", Relation::Causes),
             ],
             body: "India conducted five nuclear tests at Pokhran under Operation Shakti. Three tests on May 11 (Shakti-I through III) and two on May 13. PM Vajpayee declared India a nuclear weapons state. Pakistan conducted its own tests (Chagai) days later. US led international sanctions.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -867,6 +908,7 @@ fn events() -> Vec<Node> {
                             link("atal-bihari-vajpayee", Relation::Involves),
             ],
             body: "Pakistani soldiers and militants seized Indian positions in the Kargil district of Ladakh. India launched Operation Vijay to recapture them. First conflict between two declared nuclear states. India recaptured most peaks; Pakistan forces withdrew. International pressure — including US — forced Pakistani retreat. Kargil Vijay Diwas observed on July 26.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -880,6 +922,7 @@ fn events() -> Vec<Node> {
                 link("pakistan", Relation::Involves),
             ],
             body: "Five armed gunmen attacked the Parliament of India complex in New Delhi. All attackers and 9 security personnel killed. Attack attributed to Lashkar-e-Taiba and Jaish-e-Mohammed. India mobilized troops to the border; nearly brought both nations to war.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -892,6 +935,7 @@ fn events() -> Vec<Node> {
                 link("bharatiya-janata-party", Relation::Involves),
             link("narendra-modi", Relation::Involves)],
             body: "Following the Godhra train burning that killed 59 Hindu pilgrims, widespread anti-Muslim violence erupted across Gujarat. 1,000–2,000 killed; 150,000 displaced. Narendra Modi was Chief Minister. SIT investigation (2012) found no prosecutable evidence against Modi directly. Remains deeply contested.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -904,6 +948,7 @@ fn events() -> Vec<Node> {
                 link("indian-national-congress", Relation::Involves),
             link("manmohan-singh", Relation::Involves)],
             body: "Congress-led UPA coalition unexpectedly defeated NDA. Sonia Gandhi declined the PM role due to \"inner voice\"; Manmohan Singh became PM. CPI(M) and Left Front provided outside support. Government fell short of Left's demands over the Indo-US nuclear deal in 2008.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -916,6 +961,7 @@ fn events() -> Vec<Node> {
                 link("pakistan", Relation::Involves),
             ],
             body: "10 Lashkar-e-Taiba gunmen carried out coordinated attacks across Mumbai: Taj Hotel, Oberoi, CST railway station, Nariman House, Cama Hospital. 166 killed, 300+ injured over 60 hours. Sole surviving attacker Ajmal Kasab captured and executed in 2012. India-Pakistan relations severely damaged.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -930,6 +976,7 @@ fn events() -> Vec<Node> {
                 link_note("aam-aadmi-party-founded", Relation::Causes, "Kejriwal channelled movement energy into party"),
             ],
             body: "Anna Hazare's fast-unto-death at Ramlila Maidan, Delhi demanding a strong Lokpal (anti-corruption ombudsman) bill. Massive nationwide support; government forced to partially concede. Movement energised Arvind Kejriwal who later founded AAP.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -942,6 +989,7 @@ fn events() -> Vec<Node> {
                 link("supreme-court-of-india", Relation::Involves),
             ],
             body: "A 23-year-old woman (Nirbhaya) gang-raped on a bus in Delhi; died from injuries. Mass protests across India. Fast-tracked rape law amendments (Criminal Law Amendment Act 2013). Six convicted; four hanged March 2020.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -955,6 +1003,7 @@ fn events() -> Vec<Node> {
                             link("arvind-kejriwal", Relation::Involves),
             ],
             body: "Arvind Kejriwal and associates from the India Against Corruption movement founded AAP. Won 28 of 70 Delhi assembly seats in December 2013 elections (first contest). Won 67 of 70 seats in 2015 landslide. Expanded to other states.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -969,6 +1018,7 @@ fn events() -> Vec<Node> {
                 link("demonetization-2016", Relation::Causes),
             ],
             body: "BJP wins 282 seats — first single-party majority since 1984. NDA total 336. Modi sworn in with grand ceremony; attended by SAARC leaders including Pakistan's Nawaz Sharif. Promised \"Sabka Saath, Sabka Vikas\" (Together for All, Development for All).\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -983,6 +1033,7 @@ fn events() -> Vec<Node> {
                 link("demonetization-speech-2016", Relation::Concerns),
             ],
             body: "PM Modi announced the demonetization of ₹500 and ₹1000 banknotes effective midnight — eliminating 86% of currency in circulation overnight. Aimed at curbing black money, counterfeit notes, and terror funding. Long queues at ATMs. GDP growth dipped. RBI later reported 99.3% of notes returned — contradicting stated aims.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -995,6 +1046,7 @@ fn events() -> Vec<Node> {
                 link("parliament-of-india", Relation::Involves),
             link("narendra-modi", Relation::Involves)],
             body: "Goods and Services Tax replaced a patchwork of central and state taxes with a unified indirect tax. Launched in a midnight Parliament session. Created a single national market. Initial implementation challenged businesses due to compliance complexity; GST Council refined rates progressively.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1008,6 +1060,7 @@ fn events() -> Vec<Node> {
                 link("kashmir", Relation::Involves),
             link("balakot-airstrikes", Relation::Causes)],
             body: "Suicide bomber rammed a vehicle loaded with 300 kg of explosives into a CRPF convoy in Pulwama, J&K. 40 CRPF personnel killed. Jaish-e-Mohammed claimed responsibility. Triggered Indian airstrikes on Pakistani territory.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1020,6 +1073,7 @@ fn events() -> Vec<Node> {
                 link("pakistan", Relation::Involves),
             link("narendra-modi", Relation::Involves)],
             body: "Indian Air Force struck a Jaish-e-Mohammed training camp at Balakot, Khyber Pakhtunkhwa — first Indian airstrike on Pakistani soil since 1971. Pakistan retaliated next day; shot down one IAF MiG-21 and captured pilot Abhinandan Varthaman (returned within 60 hours).\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1035,6 +1089,7 @@ fn events() -> Vec<Node> {
                 link("kashmir", Relation::Involves),
             ],
             body: "Home Minister Amit Shah announced revocation of Article 370 (J&K special status) and bifurcation into two Union Territories: J&K and Ladakh. Communication blackout, thousands detained including mainstream politicians. Supreme Court upheld the revocation in December 2023.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1050,6 +1105,7 @@ fn events() -> Vec<Node> {
                 link("secularism-india", Relation::Concerns),
             ],
             body: "CAA fast-tracks citizenship for persecuted religious minorities (Hindu, Sikh, Buddhist, Jain, Parsi, Christian) from Pakistan, Bangladesh, and Afghanistan — but excludes Muslims. Critics argued it violated constitutional secularism. Largest nationwide protests since independence followed.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1063,6 +1119,7 @@ fn events() -> Vec<Node> {
                 link("supreme-court-of-india", Relation::Involves),
             ],
             body: "Massive protests against CAA and feared NRC (National Register of Citizens) nationwide. Shaheen Bagh in Delhi became the iconic protest site — a women-led sit-in lasting 101 days. Delhi riots in February 2020 killed 53. Protests ended with COVID-19 lockdown March 2020.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1073,6 +1130,7 @@ fn events() -> Vec<Node> {
             concepts: vec![],
             links: vec![link("narendra-modi", Relation::Involves)],
             body: "Punjab and Haryana farmers besieged Delhi borders protesting three farm laws allowing private buyers and contract farming. Largest sustained protest in Indian history; 700+ farmers died during protests. Modi government repealed all three laws in November 2021 — rare policy reversal.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Event(Event {
@@ -1085,6 +1143,7 @@ fn events() -> Vec<Node> {
                 link("bharatiya-janata-party", Relation::Involves),
             link("narendra-modi", Relation::Involves)],
             body: "BJP won 240 seats — short of solo majority for the first time under Modi. NDA coalition with JDU and TDP secured 293. INDIA opposition bloc won 234 seats — stronger than expected. Modi sworn in for a third term, becoming only the second PM (after Nehru) to do so.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
     ]
@@ -1105,6 +1164,7 @@ fn claims() -> Vec<Node> {
                 link("jawaharlal-nehru", Relation::Involves),
             ],
             body: "Proponents cite India's sub-5% \"Hindu rate of growth\" 1947–1990. Critics note that Nehru inherited a deindustrialised colonial economy and that state-led investment built foundational institutions. Economic historians dispute the counterfactual.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Claim(Claim { date: None,
@@ -1117,6 +1177,7 @@ fn claims() -> Vec<Node> {
                 link("indira-gandhi", Relation::Involves),
             ],
             body: "The Allahabad High Court had voided Indira's 1971 election; she faced a popular JP Movement. The Emergency coincided with no external threat. The Shah Commission (1977) documented abuses. However, some argue the Jayaprakash Narayan movement was itself a threat to parliamentary democracy.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Claim(Claim { date: None,
@@ -1130,6 +1191,7 @@ fn claims() -> Vec<Node> {
                 link("ayodhya", Relation::Involves),
             ],
             body: "The court awarded the disputed land to Hindu litigants for Ram temple construction while awarding alternate land to Sunni Waqf Board. Admitted demolition was illegal crime but still awarded land to the benefiting party. Dissenting legal scholars called it a political settlement dressed as a verdict.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
         Node::Claim(Claim { date: None,
@@ -1143,6 +1205,7 @@ fn claims() -> Vec<Node> {
                 link("narendra-modi", Relation::Involves),
             ],
             body: "RBI reported 99.3% of demonetized notes returned — suggesting most black money was deposited or laundered. Counterfeit ₹2000 notes appeared quickly. GDP growth fell from 8.4% to 7.1%. Former PM Manmohan Singh called it \"organised loot.\" Government shifted goal to digitisation, which did improve.\n".to_string(),
+            color: None,
             extra: BTreeMap::new(),
         }),
     ]
@@ -1166,6 +1229,7 @@ fn pm_entity(id: &str, name: &str, aliases: Vec<&str>, body: &str) -> Node {
         ],
         links: vec![],
         body: body.to_string(),
+        color: None,
         extra: BTreeMap::new(),
     })
 }
@@ -1179,6 +1243,7 @@ fn birth_ev(id: &str, name: &str, entity_id: &str, date_str: &str) -> Node {
         concepts: vec![],
         links: vec![link(entity_id, Relation::Involves)],
         body: String::new(),
+        color: None,
         extra: BTreeMap::new(),
     })
 }
@@ -1192,6 +1257,7 @@ fn death_ev(id: &str, name: &str, entity_id: &str, date_str: &str, body: &str) -
         concepts: vec![],
         links: vec![link(entity_id, Relation::Involves)],
         body: body.to_string(),
+        color: None,
         extra: BTreeMap::new(),
     })
 }
@@ -1216,6 +1282,7 @@ fn pm_term_ev(id: &str, title: &str, entity_id: &str, start: &str, end: Option<&
         concepts: vec![],
         links: vec![link(entity_id, Relation::Involves)],
         body: String::new(),
+        color: None,
         extra: BTreeMap::new(),
     })
 }

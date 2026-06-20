@@ -7,6 +7,7 @@ mod events;
 mod state;
 
 use state::{AppConfig, AppState, VaultHandle};
+use tauri::Manager;
 use tauri_specta::{collect_commands, collect_events, Builder};
 
 fn main() {
@@ -58,6 +59,15 @@ fn main() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+            // Set the window icon at runtime — Linux dev runs have no installed
+            // .desktop file, so the WM shows a generic icon otherwise. Embedded
+            // via include_bytes! so it works in dev without path/cwd assumptions.
+            if let Some(win) = app.get_webview_window("main")
+                && let Ok(icon) =
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))
+            {
+                let _ = win.set_icon(icon);
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -76,7 +86,6 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::query_timeline,
             commands::upsert_node,
             commands::delete_node,
-            commands::attach_file,
         ])
         .events(collect_events![
             events::VaultChanged,

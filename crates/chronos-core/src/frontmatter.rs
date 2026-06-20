@@ -73,6 +73,8 @@ struct RawEvent {
     concepts: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    color: Option<String>,
     #[serde(flatten)]
     extra: Extras,
 }
@@ -90,6 +92,8 @@ struct RawDocument {
     tags: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    color: Option<String>,
     #[serde(flatten)]
     extra: Extras,
 }
@@ -109,6 +113,8 @@ struct RawEntity {
     tags: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    color: Option<String>,
     #[serde(flatten)]
     extra: Extras,
 }
@@ -124,6 +130,8 @@ struct RawConcept {
     tags: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    color: Option<String>,
     #[serde(flatten)]
     extra: Extras,
 }
@@ -138,6 +146,8 @@ struct RawClaim {
     tags: Vec<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    color: Option<String>,
     #[serde(flatten)]
     extra: Extras,
 }
@@ -357,6 +367,7 @@ fn convert_event(raw: RawEvent, body: &str, ctx: &mut Ctx) -> Option<Node> {
         concepts: raw.concepts,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
+        color: raw.color,
         extra: clean_extra(raw.extra),
     }))
 }
@@ -379,6 +390,7 @@ fn convert_document(raw: RawDocument, body: &str, ctx: &mut Ctx) -> Option<Node>
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
+        color: raw.color,
         extra: clean_extra(raw.extra),
     }))
 }
@@ -422,6 +434,7 @@ fn convert_entity(raw: RawEntity, body: &str, ctx: &mut Ctx) -> Option<Node> {
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
+        color: raw.color,
         extra: clean_extra(raw.extra),
     }))
 }
@@ -444,6 +457,7 @@ fn convert_concept(raw: RawConcept, body: &str, ctx: &mut Ctx) -> Option<Node> {
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
+        color: raw.color,
         extra: clean_extra(raw.extra),
     }))
 }
@@ -472,6 +486,7 @@ fn convert_claim(raw: RawClaim, body: &str, ctx: &mut Ctx) -> Option<Node> {
         tags: raw.tags,
         links: convert_links(raw.links, ctx),
         body: body.to_string(),
+        color: raw.color,
         extra: clean_extra(raw.extra),
     }))
 }
@@ -539,6 +554,7 @@ pub fn serialize_node(node: &Node) -> String {
             }
             insert_list(&mut map, "tags", &e.tags);
             insert_list(&mut map, "concepts", &e.concepts);
+            insert_opt(&mut map, "color", &e.color);
             insert_links(&mut map, &e.links);
             insert_extras(&mut map, &e.extra);
         }
@@ -552,6 +568,7 @@ pub fn serialize_node(node: &Node) -> String {
             }
             insert_opt(&mut map, "source", &d.source);
             insert_list(&mut map, "tags", &d.tags);
+            insert_opt(&mut map, "color", &d.color);
             insert_links(&mut map, &d.links);
             insert_extras(&mut map, &d.extra);
         }
@@ -569,6 +586,7 @@ pub fn serialize_node(node: &Node) -> String {
                 insert_str(&mut map, "death_date", d.raw());
             }
             insert_list(&mut map, "tags", &e.tags);
+            insert_opt(&mut map, "color", &e.color);
             insert_links(&mut map, &e.links);
             insert_extras(&mut map, &e.extra);
         }
@@ -577,6 +595,7 @@ pub fn serialize_node(node: &Node) -> String {
             if let Some(d) = &c.date { insert_str(&mut map, "date", d.raw()); }
             if let Some(d) = &c.end_date { insert_str(&mut map, "end_date", d.raw()); }
             insert_list(&mut map, "tags", &c.tags);
+            insert_opt(&mut map, "color", &c.color);
             insert_links(&mut map, &c.links);
             insert_extras(&mut map, &c.extra);
         }
@@ -588,6 +607,7 @@ pub fn serialize_node(node: &Node) -> String {
             );
             if let Some(d) = &c.date { insert_str(&mut map, "date", d.raw()); }
             insert_list(&mut map, "tags", &c.tags);
+            insert_opt(&mut map, "color", &c.color);
             insert_links(&mut map, &c.links);
             insert_extras(&mut map, &c.extra);
         }

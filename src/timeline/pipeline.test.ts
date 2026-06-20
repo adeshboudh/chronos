@@ -3,9 +3,9 @@ import { buildRenderPlan } from "./pipeline";
 import type { TimelineMark, Viewport } from "./types";
 
 const pt = (id: string, day: number): TimelineMark =>
-  ({ id, kind: "event", title: id, sort_key: day, sort_key_end: day, ongoing: false, precision: "day", circa: false, entities: [] });
+  ({ id, kind: "event", title: id, sort_key: day, sort_key_end: day, ongoing: false, precision: "day", circa: false, entities: [], color: null });
 const span = (id: string, s: number, e: number): TimelineMark =>
-  ({ id, kind: "event", title: id, sort_key: s, sort_key_end: e, ongoing: false, precision: "year", circa: false, entities: [] });
+  ({ id, kind: "event", title: id, sort_key: s, sort_key_end: e, ongoing: false, precision: "year", circa: false, entities: [], color: null });
 
 const vp: Viewport = { centerDay: 0, dpp: 10, width: 1000, height: 400 };
 

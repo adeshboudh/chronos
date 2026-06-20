@@ -20,24 +20,24 @@ pub fn list_nodes_impl(
     let filters = filters.unwrap_or_default();
     let limit = limit.unwrap_or(200);
     let offset = offset.unwrap_or(0);
-    let index = h.index.lock().unwrap();
+    let index = h.index.lock();
     Ok(index.list_nodes(kind, &filters, limit, offset)?)
 }
 
 pub fn get_node_impl(h: &VaultHandle, id: String) -> Result<NodeDetail, ApiError> {
-    let vault = h.vault.lock().unwrap();
-    let index = h.index.lock().unwrap();
+    let vault = h.vault.lock();
+    let index = h.index.lock();
     assemble(&vault, &index, &id)?.ok_or(ApiError::NotFound { id })
 }
 
 pub fn list_problems_impl(h: &VaultHandle) -> Result<Vec<Problem>, ApiError> {
-    Ok(h.index.lock().unwrap().list_problems()?)
+    Ok(h.index.lock().list_problems()?)
 }
 
 pub fn reindex_impl(h: &VaultHandle, full: bool) -> Result<IndexReport, ApiError> {
     tracing::info!(full, "reindex requested");
-    let vault = h.vault.lock().unwrap();
-    let mut index = h.index.lock().unwrap();
+    let vault = h.vault.lock();
+    let mut index = h.index.lock();
     let report = if full { index.full_build(&vault)? } else { index.incremental(&vault)? };
     tracing::info!(
         indexed = report.indexed,
@@ -62,7 +62,7 @@ pub fn query_timeline_impl(
     // the API contract is forward-compatible with a future Rust clustering path.
     let _ = mode;
     let filters = filters.unwrap_or_default();
-    let index = h.index.lock().unwrap();
+    let index = h.index.lock();
     Ok(index.query_timeline(window, &filters, TIMELINE_CAP)?)
 }
 
@@ -80,7 +80,7 @@ pub fn upsert_node_impl(
         Some(id) => id.to_string(),
         None => {
             let existing: Vec<String> = {
-                let vault = h.vault.lock().unwrap();
+                let vault = h.vault.lock();
                 vault.scan()?.into_iter().map(|e| e.id).collect()
             };
             let slug_base = chronos_core::slugify(draft.slug_source()).to_string();
@@ -118,19 +118,19 @@ pub fn upsert_node_impl(
 
     // 3. Write file then write-through index
     {
-        let vault = h.vault.lock().unwrap();
+        let vault = h.vault.lock();
         vault.write_node(&node)?;
     }
     {
-        let vault = h.vault.lock().unwrap();
-        let mut index = h.index.lock().unwrap();
+        let vault = h.vault.lock();
+        let mut index = h.index.lock();
         index.incremental(&vault)?;
     }
 
     // 4. Return fresh detail
     let detail = {
-        let vault = h.vault.lock().unwrap();
-        let index = h.index.lock().unwrap();
+        let vault = h.vault.lock();
+        let index = h.index.lock();
         assemble(&vault, &index, &id)?.ok_or_else(|| ApiError::NotFound { id: id.clone() })?
     };
 
@@ -150,7 +150,7 @@ pub fn delete_node_impl(
     tracing::info!(id, "delete_node");
     // Find kind from index
     let record = {
-        let index = h.index.lock().unwrap();
+        let index = h.index.lock();
         index.get_node(&id)?.ok_or_else(|| ApiError::NotFound { id: id.clone() })?
     };
     let kind = Kind::from_str(&record.summary.kind)
@@ -158,12 +158,12 @@ pub fn delete_node_impl(
     let now_dangling: Vec<String> = record.inbound.iter().map(|l| l.other_id.clone()).collect();
 
     {
-        let vault = h.vault.lock().unwrap();
+        let vault = h.vault.lock();
         vault.delete_node(kind, &id)?;
     }
     {
-        let vault = h.vault.lock().unwrap();
-        let mut index = h.index.lock().unwrap();
+        let vault = h.vault.lock();
+        let mut index = h.index.lock();
         index.incremental(&vault)?;
     }
 
@@ -173,33 +173,6 @@ pub fn delete_node_impl(
         crate::events::emit_problems(app, h);
     }
     Ok(DeleteReport { id, now_dangling })
-}
-
-pub fn attach_file_impl(
-    h: &VaultHandle,
-    node_id: String,
-    src_path: String,
-    emit: Option<&tauri::AppHandle>,
-) -> Result<NodeDetail, ApiError> {
-    {
-        let vault = h.vault.lock().unwrap();
-        vault.attach_asset(std::path::Path::new(&src_path))?;
-    }
-    {
-        let vault = h.vault.lock().unwrap();
-        let mut index = h.index.lock().unwrap();
-        index.incremental(&vault)?;
-    }
-    let detail = {
-        let vault = h.vault.lock().unwrap();
-        let index = h.index.lock().unwrap();
-        assemble(&vault, &index, &node_id)?
-            .ok_or_else(|| ApiError::NotFound { id: node_id.clone() })?
-    };
-    if let Some(app) = emit {
-        crate::events::emit_changed(app, vec![node_id], vec![]);
-    }
-    Ok(detail)
 }
 
 // ── tauri commands ────────────────────────────────────────────────────────────
@@ -275,18 +248,6 @@ pub fn delete_node(
 
 #[tauri::command]
 #[specta::specta]
-pub fn attach_file(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-    node_id: String,
-    src_path: String,
-) -> Result<NodeDetail, ApiError> {
-    let h = state.current_vault()?;
-    attach_file_impl(&h, node_id, src_path, Some(&app))
-}
-
-#[tauri::command]
-#[specta::specta]
 pub fn query_timeline(
     state: State<'_, AppState>,
     window: TimelineWindow,
@@ -308,13 +269,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let h = VaultHandle::bootstrap(dir.path().to_path_buf()).unwrap();
         {
-            let v = h.vault.lock().unwrap();
+            let v = h.vault.lock();
             for (rel, content) in files {
                 let full = v.root().join(rel);
                 std::fs::create_dir_all(full.parent().unwrap()).unwrap();
                 std::fs::write(full, content).unwrap();
             }
-            h.index.lock().unwrap().full_build(&v).unwrap();
+            h.index.lock().full_build(&v).unwrap();
         }
         (dir, h)
     }
@@ -371,6 +332,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: "b".into(),
+            color: None,
             extra: Default::default(),
         });
         let detail = upsert_node_impl(&h, draft, false, None).unwrap();
@@ -390,6 +352,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: String::new(),
+            color: None,
             extra: Default::default(),
         });
         upsert_node_impl(&h, draft, true, None).unwrap();
@@ -419,6 +382,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: "Western Roman Empire collapsed.".into(),
+            color: None,
             extra: Default::default(),
         });
         let detail = upsert_node_impl(&h, draft, false, None).unwrap();
@@ -428,7 +392,7 @@ mod tests {
 
         // 2. Verify file exists on disk with correct slug = filename stem
         {
-            let vault = h.vault.lock().unwrap();
+            let vault = h.vault.lock();
             let path = vault.root().join("events/fall-of-rome.md");
             assert!(path.exists(), "events/fall-of-rome.md must exist on disk");
             let content = std::fs::read_to_string(&path).unwrap();
@@ -455,6 +419,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: "Updated body.".into(),
+            color: None,
             extra: Default::default(),
         });
         let updated = upsert_node_impl(&h, edit_draft, false, None).unwrap();
@@ -481,7 +446,7 @@ mod tests {
 
         // 9. File removed from disk
         {
-            let vault = h.vault.lock().unwrap();
+            let vault = h.vault.lock();
             assert!(!vault.root().join("events/fall-of-rome.md").exists());
         }
     }
@@ -501,6 +466,7 @@ mod tests {
             tags: vec!["historiography".into()],
             links: vec![],
             body: "A scholarly account.".into(),
+            color: None,
             extra: Default::default(),
         });
         let detail = upsert_node_impl(&h, draft, false, None).unwrap();
@@ -526,6 +492,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: String::new(),
+            color: None,
             extra: Default::default(),
         });
         upsert_node_impl(&h, draft, false, None).unwrap();

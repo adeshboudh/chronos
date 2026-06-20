@@ -33,8 +33,12 @@ pub struct ScanEntry {
     pub path: PathBuf,
     /// Vault-relative path, e.g. "events/chatgpt-launch.md".
     pub rel_path: String,
-    /// Unix seconds.
+    /// Unix milliseconds (finer than seconds so two writes in the same second
+    /// still register as changed during incremental reindex).
     pub mtime: i64,
+    /// File size in bytes — second half of the change-detection key, catches
+    /// edits the millisecond mtime might miss.
+    pub size: i64,
 }
 
 #[derive(Debug)]
@@ -114,18 +118,20 @@ impl Vault {
                     continue;
                 }
                 let id = name.trim_end_matches(".md").to_string();
-                let mtime = entry
-                    .metadata()?
+                let meta = entry.metadata()?;
+                let mtime = meta
                     .modified()?
                     .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
+                    .map(|d| d.as_millis() as i64)
                     .unwrap_or(0);
+                let size = meta.len() as i64;
                 out.push(ScanEntry {
                     rel_path: format!("{}/{}", kind.dir(), name),
                     id,
                     kind_dir: kind,
                     path,
                     mtime,
+                    size,
                 });
             }
         }

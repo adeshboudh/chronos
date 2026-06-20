@@ -14,6 +14,7 @@ function mark(overrides: Partial<TimelineMark> & { id: string; kind: string; sor
     precision: "day",
     circa: false,
     entities: [],
+    color: null,
     ...overrides,
   };
 }

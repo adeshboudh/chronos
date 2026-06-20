@@ -1,5 +1,6 @@
 import { useUi } from "../stores/ui";
 import { useListNodes, useProblems } from "../api/hooks";
+import { IconAlertTriangle } from "./icons";
 
 export function StatusBar({ vaultPath, zoomLabel }: { vaultPath: string; zoomLabel?: string }) {
   const { data } = useListNodes(undefined);
@@ -49,7 +50,7 @@ export function StatusBar({ vaultPath, zoomLabel }: { vaultPath: string; zoomLab
         }}
         title="Toggle Problems panel"
       >
-        ▲ {problemCount} {problemCount === 1 ? "problem" : "problems"}
+        <IconAlertTriangle size={11} /> {problemCount} {problemCount === 1 ? "problem" : "problems"}
       </button>
     </footer>
   );

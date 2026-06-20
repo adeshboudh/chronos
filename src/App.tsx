@@ -16,6 +16,7 @@ import { useReindex, useTimelineExtent, useVaultInfo } from "./api/hooks";
 import { commands } from "./api/client";
 import { useUi } from "./stores/ui";
 import { NodeGlyph } from "./components/NodeGlyph";
+import { IconPlus, IconRefresh, IconSearch, IconMinus, IconChevronLeft } from "./components/icons";
 import { zoomAt, clampDpp, clampFuture } from "./timeline/viewport";
 import type { Viewport } from "./timeline/types";
 import type { EditingKind } from "./stores/ui";
@@ -140,7 +141,9 @@ export default function App() {
           }}>
             {/* Search */}
             <div style={{ flex: 1, maxWidth: 420, position: "relative", display: "flex", alignItems: "center" }}>
-              <span style={{ position: "absolute", left: 10, fontSize: 13, color: "var(--ink-3)", pointerEvents: "none" }}>⌕</span>
+              <span style={{ position: "absolute", left: 9, display: "flex", color: "var(--ink-3)", pointerEvents: "none" }}>
+                <IconSearch size={12.5} />
+              </span>
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -176,9 +179,13 @@ export default function App() {
             {view === "timeline" && (
               <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
                 <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10.5, color: "var(--ink-3)", marginRight: 2 }}>{zoomLabel}</span>
-                {[{ label: "–", action: zoomOut }, { label: "Fit", action: fitAll }, { label: "+", action: zoomIn }].map(({ label, action }) => (
-                  <button key={label} onClick={action} style={toolBtn}>{label}</button>
-                ))}
+                <button onClick={zoomOut} style={{ ...toolBtn, display: "flex", alignItems: "center", justifyContent: "center" }} title="Zoom out">
+                  <IconMinus size={12} />
+                </button>
+                <button onClick={fitAll} style={toolBtn}>Fit</button>
+                <button onClick={zoomIn} style={{ ...toolBtn, display: "flex", alignItems: "center", justifyContent: "center" }} title="Zoom in">
+                  <IconPlus size={12} />
+                </button>
               </div>
             )}
 
@@ -186,8 +193,10 @@ export default function App() {
               <button ref={newBtnRef} onClick={() => setShowKindPicker((v) => !v)} style={{
                 height: 28, padding: "0 12px", border: "none", borderRadius: 6,
                 background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600, fontSize: 12.5, cursor: "pointer",
+                display: "flex", alignItems: "center", gap: 6,
               }}>
-                + New
+                <IconPlus size={13} />
+                New
               </button>
               {showKindPicker && (
                 <div ref={kindPickerRef} style={{
@@ -233,7 +242,7 @@ export default function App() {
                         onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
                         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                       >
-                        ‹ <NodeGlyph kind="entity" size={9} />
+                        <IconChevronLeft size={11} /> <NodeGlyph kind="entity" size={9} />
                         <span style={{ color: "var(--c-entity)", fontWeight: 600 }}>Entity type</span>
                       </button>
                       <div style={{ height: 1, background: "var(--line)", margin: "2px 6px 4px" }} />
@@ -262,8 +271,8 @@ export default function App() {
 
             <ThemeToggle />
 
-            <button onClick={() => reindex.mutate()} disabled={reindex.isPending} style={{ ...toolBtn, color: "var(--ink-3)" }}>
-              {reindex.isPending ? "…" : "⟳"}
+            <button onClick={() => reindex.mutate()} disabled={reindex.isPending} style={{ ...toolBtn, color: "var(--ink-3)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {reindex.isPending ? "…" : <IconRefresh size={13} />}
             </button>
           </div>
 

@@ -18,6 +18,7 @@ export interface ChipData {
   ongoing: boolean;
   isSpan: boolean;
   isAbove: boolean; // point marks render above axis; span marks render below
+  color?: string | null;
 }
 
 export interface EraBandData {
@@ -28,12 +29,14 @@ export interface EraBandData {
   x1: number;
   lane: number;
   fuzzy: boolean;
+  color?: string | null;
 }
 
 export interface ClaimMarkData {
   id: string;
   x: number;
   fuzzy: boolean;
+  lane: number;
 }
 
 export interface ClusterData {
@@ -83,6 +86,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport, todayDay: nu
       ongoing: false,
       isSpan: false,
       isAbove: p.mark.kind === "document", // docs hang above; events go below
+      color: p.mark.color,
     })),
     ...bands.map((b) => ({
       id: b.mark.id,
@@ -96,6 +100,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport, todayDay: nu
       ongoing: b.ongoing,
       isSpan: true,
       isAbove: b.mark.kind === "document", // doc spans above; event spans below
+      color: b.mark.color,
     })),
   ].sort((a, b) => a.x - b.x);
 
@@ -108,7 +113,7 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport, todayDay: nu
     let lane = laneEndsEra.findIndex((end) => end <= x0 - 6);
     if (lane === -1) { lane = laneEndsEra.length; laneEndsEra.push(x1); }
     else { laneEndsEra[lane] = x1; }
-    return { id: m.id, kind: m.kind, title: m.title, x0, x1, lane, fuzzy: isFuzzy(m) };
+    return { id: m.id, kind: m.kind, title: m.title, x0, x1, lane, fuzzy: isFuzzy(m), color: m.color };
   });
 
   // Entity ranges as era bands
@@ -121,15 +126,23 @@ export function buildDomLayout(marks: TimelineMark[], vp: Viewport, todayDay: nu
       let lane = laneEndsEra.findIndex((end) => end <= x0 - 6);
       if (lane === -1) { lane = laneEndsEra.length; laneEndsEra.push(x1); }
       else { laneEndsEra[lane] = x1; }
-      return { id: m.id, kind: m.kind, title: m.title, x0, x1, lane, fuzzy: isFuzzy(m) };
+      return { id: m.id, kind: m.kind, title: m.title, x0, x1, lane, fuzzy: isFuzzy(m), color: m.color };
     });
 
-  // Claim marks
-  const claimMarks: ClaimMarkData[] = claims.map((m) => ({
-    id: m.id,
-    x: dayToX(m.sort_key, vp),
-    fuzzy: isFuzzy(m),
-  }));
+  // Claim marks — greedily lane-stack ones that fall close together on the x
+  // axis so overlapping claims don't render exactly on top of each other
+  // (which made the connection arrow look like it pointed at the wrong one).
+  const CLAIM_GAP_PX = 16;
+  const laneEndsClaim: number[] = [];
+  const claimMarks: ClaimMarkData[] = [...claims]
+    .sort((a, b) => a.sort_key - b.sort_key)
+    .map((m) => {
+      const x = dayToX(m.sort_key, vp);
+      let lane = laneEndsClaim.findIndex((endX) => endX <= x - CLAIM_GAP_PX);
+      if (lane === -1) { lane = laneEndsClaim.length; laneEndsClaim.push(x); }
+      else { laneEndsClaim[lane] = x; }
+      return { id: m.id, x, fuzzy: isFuzzy(m), lane };
+    });
 
   return { chips, eraBands: [...eraBands, ...entityBands], claimMarks, clusters: clusterPills };
 }

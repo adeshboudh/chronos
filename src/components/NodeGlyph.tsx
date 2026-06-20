@@ -8,8 +8,8 @@ const KIND_COLORS: Record<string, string> = {
   claim:    "var(--c-claim)",
 };
 
-export function NodeGlyph({ kind, size = 10 }: { kind: string; size?: number }) {
-  const color = KIND_COLORS[kind] ?? "var(--ink-3)";
+export function NodeGlyph({ kind, size = 10, color: colorOverride }: { kind: string; size?: number; color?: string | null }) {
+  const color = colorOverride || KIND_COLORS[kind] || "var(--ink-3)";
   const base: CSSProperties = { width: size, height: size, display: "inline-block", flexShrink: 0 };
 
   let extra: CSSProperties;

@@ -43,6 +43,9 @@ pub struct TimelineMark {
     /// the timeline Tracks view to group events under entity rows. Filled by a
     /// batched lookup after the main query, not a per-row join.
     pub entities: Vec<String>,
+    /// User color override, read out of `nodes.meta.color`. None = use the
+    /// kind's default color token.
+    pub color: Option<String>,
 }
 
 /// `query_timeline` result. `truncated` is set when the safety cap clipped the
@@ -245,7 +248,7 @@ impl Index {
         let (where_sql, params) = build_where(None, filters);
         // Fetch cap+1 to detect truncation without a second COUNT query.
         let sql = format!(
-            "SELECT id, kind, title, sort_key, sort_key_end, ongoing, precision, circa
+            "SELECT id, kind, title, sort_key, sort_key_end, ongoing, precision, circa, meta
              FROM nodes
              WHERE {where_sql}
                AND sort_key IS NOT NULL
@@ -265,6 +268,10 @@ impl Index {
         all.push(Value::Integer(cap + 1));
 
         let rows = stmt.query_map(rusqlite::params_from_iter(all), |r| {
+            let meta_json: String = r.get(8)?;
+            let color = serde_json::from_str::<serde_json::Value>(&meta_json)
+                .ok()
+                .and_then(|v| v.get("color").and_then(|c| c.as_str()).map(str::to_string));
             Ok(TimelineMark {
                 id: r.get(0)?,
                 kind: r.get(1)?,
@@ -278,6 +285,7 @@ impl Index {
                 precision: r.get(6)?,
                 circa: r.get::<_, i64>(7)? != 0,
                 entities: Vec::new(),
+                color,
             })
         })?;
         let mut marks = rows.collect::<Result<Vec<_>, _>>()?;

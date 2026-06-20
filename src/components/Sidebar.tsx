@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useUi } from "../stores/ui";
 import { useListNodes } from "../api/hooks";
 import { NodeGlyph } from "./NodeGlyph";
+import { IconChevronsLeft, IconChevronsRight, IconTimeline, IconLibrary, IconUsers, IconVault } from "./icons";
 import type { EditingKind } from "../stores/ui";
 
 interface RoleMeta {
@@ -88,10 +89,11 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           style={{
             width: 30, height: 30, flexShrink: 0, border: "none", borderRadius: 7,
-            background: "transparent", color: "var(--ink-2)", cursor: "pointer", fontSize: 14,
+            background: "transparent", color: "var(--ink-2)", cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center",
           }}
         >
-          {collapsed ? "»" : "«"}
+          {collapsed ? <IconChevronsRight size={14} /> : <IconChevronsLeft size={14} />}
         </button>
         {!collapsed && (
           <button
@@ -102,9 +104,11 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
               border: "1px solid var(--line)", borderRadius: 7, background: "var(--surface-2)",
               color: "var(--ink)", cursor: "pointer", fontSize: 12, fontWeight: 600,
               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+              display: "flex", alignItems: "center", gap: 7,
             }}
           >
-            ◈ Vault
+            <IconVault size={12} />
+            Vault
           </button>
         )}
       </div>
@@ -115,7 +119,9 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
       <div style={{ padding: "0 6px", display: "flex", flexDirection: "column", gap: 2 }}>
         {!collapsed && <div style={sectionLabel}>Views</div>}
         <div style={navRow(view === "timeline")} onClick={() => setView("timeline")} title="Timeline">
-          <span style={{ width: 16, textAlign: "center" }}>⊞</span>
+          <span style={{ width: 16, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <IconTimeline size={13} />
+          </span>
           {!collapsed && <span>Timeline</span>}
         </div>
         <div
@@ -123,7 +129,9 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
           onClick={() => { setView("library"); setLibraryKind(null); }}
           title="Library"
         >
-          <span style={{ width: 16, textAlign: "center" }}>▦</span>
+          <span style={{ width: 16, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <IconLibrary size={13} />
+          </span>
           {!collapsed && <span>Library</span>}
         </div>
       </div>
@@ -161,7 +169,9 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
           onClick={toggleRolesPanel}
           title="Roles"
         >
-          <span style={{ width: 16, textAlign: "center", fontSize: 12 }}>◈</span>
+          <span style={{ width: 16, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <IconUsers size={13} />
+          </span>
           {!collapsed && (
             <>
               <span style={{ flex: 1 }}>Roles</span>

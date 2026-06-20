@@ -337,6 +337,10 @@ pub struct Event {
     pub concepts: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    /// User-chosen override for the kind's default span/chip color (CSS color
+    /// string). Unset = fall back to the kind's color token. No validation —
+    /// a bad value just fails to render as a color in the browser.
+    pub color: Option<String>,
     #[specta(skip)]
     pub extra: Extras,
 }
@@ -353,6 +357,7 @@ pub struct Document {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    pub color: Option<String>,
     #[specta(skip)]
     pub extra: Extras,
 }
@@ -368,6 +373,7 @@ pub struct Entity {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    pub color: Option<String>,
     #[specta(skip)]
     pub extra: Extras,
 }
@@ -381,6 +387,7 @@ pub struct Concept {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    pub color: Option<String>,
     #[specta(skip)]
     pub extra: Extras,
 }
@@ -394,6 +401,7 @@ pub struct Claim {
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     pub body: String,
+    pub color: Option<String>,
     #[specta(skip)]
     pub extra: Extras,
 }
@@ -468,6 +476,16 @@ impl Node {
             Node::Claim(n) => &n.tags,
         }
     }
+
+    pub fn color(&self) -> Option<&str> {
+        match self {
+            Node::Event(n) => n.color.as_deref(),
+            Node::Document(n) => n.color.as_deref(),
+            Node::Entity(n) => n.color.as_deref(),
+            Node::Concept(n) => n.color.as_deref(),
+            Node::Claim(n) => n.color.as_deref(),
+        }
+    }
 }
 
 pub type Slug = String;
@@ -485,6 +503,8 @@ pub struct DraftEvent {
     pub links: Vec<Link>,
     #[serde(default)]
     pub body: String,
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(flatten)]
     #[specta(skip)]
     pub extra: Extras,
@@ -510,6 +530,8 @@ pub struct DraftDocument {
     pub links: Vec<Link>,
     #[serde(default)]
     pub body: String,
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(flatten)]
     #[specta(skip)]
     pub extra: Extras,
@@ -532,6 +554,8 @@ pub struct DraftEntity {
     pub links: Vec<Link>,
     #[serde(default)]
     pub body: String,
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(flatten)]
     #[specta(skip)]
     pub extra: Extras,
@@ -549,6 +573,8 @@ pub struct DraftConcept {
     pub links: Vec<Link>,
     #[serde(default)]
     pub body: String,
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(flatten)]
     #[specta(skip)]
     pub extra: Extras,
@@ -568,6 +594,8 @@ pub struct DraftClaim {
     pub links: Vec<Link>,
     #[serde(default)]
     pub body: String,
+    #[serde(default)]
+    pub color: Option<String>,
     #[serde(flatten)]
     #[specta(skip)]
     pub extra: Extras,
@@ -627,6 +655,7 @@ impl Draft {
                 concepts: d.concepts,
                 links: d.links,
                 body: d.body,
+                color: d.color,
                 extra: d.extra,
             }),
             Draft::Document(d) => Node::Document(Document {
@@ -640,6 +669,7 @@ impl Draft {
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
+                color: d.color,
                 extra: d.extra,
             }),
             Draft::Entity(d) => Node::Entity(Entity {
@@ -652,6 +682,7 @@ impl Draft {
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
+                color: d.color,
                 extra: d.extra,
             }),
             Draft::Concept(d) => Node::Concept(Concept {
@@ -662,6 +693,7 @@ impl Draft {
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
+                color: d.color,
                 extra: d.extra,
             }),
             Draft::Claim(d) => Node::Claim(Claim {
@@ -672,6 +704,7 @@ impl Draft {
                 tags: d.tags,
                 links: d.links,
                 body: d.body,
+                color: d.color,
                 extra: d.extra,
             }),
         }
@@ -798,6 +831,7 @@ mod tests {
             tags: vec!["ai".into()],
             links: vec![],
             body: "x".into(),
+            color: None,
             extra: Default::default(),
         });
         assert_eq!(n.kind(), Kind::Concept);
@@ -813,6 +847,7 @@ mod tests {
             tags: vec!["ai".into(), "history".into()],
             links: vec![],
             body: String::new(),
+            color: None,
             extra: Default::default(),
         });
         assert_eq!(n.tags(), &["ai".to_string(), "history".to_string()]);
@@ -838,6 +873,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: "body text".into(),
+            color: None,
             extra: Default::default(),
         });
         assert_eq!(d.kind(), Kind::Event);
@@ -858,6 +894,7 @@ mod tests {
             concepts: vec![],
             links: vec![],
             body: String::new(),
+            color: None,
             extra: Default::default(),
         });
         assert_eq!(d.existing_id(), Some("existing-id"));
@@ -876,6 +913,7 @@ mod tests {
             tags: vec![],
             links: vec![],
             body: String::new(),
+            color: None,
             extra: Default::default(),
         });
         assert_eq!(d.slug_source(), "Julius Caesar");
@@ -890,6 +928,7 @@ mod tests {
             tags: vec![],
             links: vec![],
             body: String::new(),
+            color: None,
             extra: Default::default(),
         });
         assert_eq!(d.slug_source(), "Rome fell due to overextension");

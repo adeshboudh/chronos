@@ -5,7 +5,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 
 /// Bump on any DDL change; there are no index migrations (SD-6.1).
-pub const INDEX_SCHEMA_VERSION: i64 = 1;
+pub const INDEX_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum IndexError {
@@ -38,7 +38,8 @@ CREATE TABLE nodes (
     tags         TEXT NOT NULL DEFAULT '[]',
     meta         TEXT NOT NULL DEFAULT '{}',
     file_path    TEXT NOT NULL,
-    mtime        INTEGER NOT NULL
+    mtime        INTEGER NOT NULL,
+    size         INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_nodes_kind ON nodes(kind);
 CREATE INDEX idx_nodes_window ON nodes(sort_key, sort_key_end);

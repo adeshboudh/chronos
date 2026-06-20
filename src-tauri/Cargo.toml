@@ -13,7 +13,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 chronos-core = { path = "../crates/chronos-core" }
 chronos-index = { path = "../crates/chronos-index" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["image-png"] }
+parking_lot = "0.12"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 specta = { workspace = true }
