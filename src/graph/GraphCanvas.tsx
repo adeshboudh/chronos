@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { GraphNode, GraphEdge } from "../bindings";
 import { createSimulation, type SimNode } from "./forceSim";
-import { screenToGraph, hitTestNode, neighborSet, fadeOpacity } from "./canvasMath";
+import { screenToGraph, hitTestNode, neighborSet, fadeOpacity, kindMatches } from "./canvasMath";
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 4;
@@ -27,12 +27,15 @@ export function GraphCanvas({
   focusId,
   onSelect,
   compact = false,
+  visibleKinds = null,
 }: {
   nodes: GraphNode[];
   edges: GraphEdge[];
   focusId?: string | null;
   onSelect: (id: string) => void;
   compact?: boolean;
+  /** Active kind filter — null means no filter (everything shown full opacity). */
+  visibleKinds?: ReadonlySet<string> | null;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -128,7 +131,8 @@ export function GraphCanvas({
         const a = nodeMap.get(e.from);
         const b = nodeMap.get(e.to);
         if (!a || !b || a.x == null || a.y == null || b.x == null || b.y == null) continue;
-        ctx.globalAlpha = fadeOpacity(e.from, focusId, neighbors) * 0.6;
+        const filterFade = kindMatches(a.kind, visibleKinds) && kindMatches(b.kind, visibleKinds) ? 1 : 0.25;
+        ctx.globalAlpha = fadeOpacity(e.from, focusId, neighbors) * filterFade * 0.6;
         ctx.strokeStyle = relColor(e.relation);
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -140,7 +144,8 @@ export function GraphCanvas({
       for (const n of nodeMap.values()) {
         if (n.x == null || n.y == null) continue;
         const isFocus = n.id === focusId;
-        ctx.globalAlpha = fadeOpacity(n.id, focusId, neighbors);
+        const filterFade = kindMatches(n.kind, visibleKinds) ? 1 : 0.25;
+        ctx.globalAlpha = fadeOpacity(n.id, focusId, neighbors) * filterFade;
         ctx.beginPath();
         ctx.arc(n.x, n.y, isFocus ? r + 3 : r, 0, Math.PI * 2);
         ctx.fillStyle = surfaceColor;
@@ -166,7 +171,7 @@ export function GraphCanvas({
       ro.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
-  }, [edges, focusId, compact]);
+  }, [edges, focusId, compact, visibleKinds]);
 
   function onWheel(e: React.WheelEvent) {
     if (compact) return;

@@ -7,7 +7,19 @@ import { IconSearch } from "../components/icons";
 
 const PICK_LIMIT = 8;
 
-function GraphPicker() {
+const ALL_KINDS = ["event", "document", "entity", "concept", "claim"] as const;
+type Kind = (typeof ALL_KINDS)[number];
+const KIND_LABELS: Record<Kind, string> = {
+  event: "Event", document: "Document", entity: "Entity", concept: "Concept", claim: "Claim",
+};
+
+function GraphPicker({
+  visibleKinds,
+  onToggleKind,
+}: {
+  visibleKinds: ReadonlySet<string>;
+  onToggleKind: (k: Kind) => void;
+}) {
   const select = useUi((s) => s.select);
   const [q, setQ] = useState("");
   const { data } = useListNodes(undefined);
@@ -18,8 +30,24 @@ function GraphPicker() {
     ? (data?.items ?? []).filter((n) => n.title.toLowerCase().includes(query)).slice(0, PICK_LIMIT)
     : [];
 
+  const chipStyle = (active: boolean): React.CSSProperties => ({
+    display: "inline-flex", alignItems: "center", gap: 5, height: 24, padding: "0 8px",
+    borderRadius: 6, border: `1px solid ${active ? "transparent" : "var(--line)"}`,
+    background: active ? "var(--ink)" : "var(--surface)",
+    color: active ? "var(--bg)" : "var(--ink-3)", fontWeight: active ? 600 : 500,
+    fontSize: 11, cursor: "pointer", fontFamily: "inherit",
+  });
+
   return (
     <div style={{ position: "absolute", top: 12, left: 12, width: 280, zIndex: 1 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+        {ALL_KINDS.map((k) => (
+          <button key={k} style={chipStyle(visibleKinds.has(k))} onClick={() => onToggleKind(k)}>
+            <NodeGlyph kind={k} size={8} />
+            {KIND_LABELS[k]}
+          </button>
+        ))}
+      </div>
       <div
         style={{
           display: "flex", alignItems: "center", gap: 8, padding: "6px 10px",
@@ -87,6 +115,16 @@ export function GraphView() {
   const selectedId = useUi((s) => s.selectedId);
   const select = useUi((s) => s.select);
   const { data, isLoading } = useFullGraph();
+  const [visibleKinds, setVisibleKinds] = useState<Set<Kind>>(new Set(ALL_KINDS));
+
+  const toggleKind = (k: Kind) => {
+    setVisibleKinds((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  };
 
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, position: "relative" }}>
@@ -102,9 +140,15 @@ export function GraphView() {
         </div>
       )}
       {data && data.nodes.length > 0 && (
-        <GraphCanvas nodes={data.nodes} edges={data.edges} focusId={selectedId} onSelect={select} />
+        <GraphCanvas
+          nodes={data.nodes}
+          edges={data.edges}
+          focusId={selectedId}
+          onSelect={select}
+          visibleKinds={visibleKinds}
+        />
       )}
-      <GraphPicker />
+      <GraphPicker visibleKinds={visibleKinds} onToggleKind={toggleKind} />
     </div>
   );
 }

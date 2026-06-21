@@ -71,3 +71,10 @@ export function fadeOpacity(
   if (!focusId) return full;
   return neighbors.has(id) ? full : faded;
 }
+
+/** True when `kind` passes the active kind filter. `activeKinds` of `null`
+ *  (or any falsy value) means no filter is active — everything matches. */
+export function kindMatches(kind: string, activeKinds: ReadonlySet<string> | null): boolean {
+  if (!activeKinds) return true;
+  return activeKinds.has(kind);
+}

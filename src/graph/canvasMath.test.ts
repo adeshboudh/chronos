@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { screenToGraph, hitTestNode, neighborSet, fadeOpacity } from "./canvasMath";
+import { screenToGraph, hitTestNode, neighborSet, fadeOpacity, kindMatches } from "./canvasMath";
 
 describe("screenToGraph", () => {
   it("maps the canvas center to the pan origin at zoom 1", () => {
@@ -53,5 +53,19 @@ describe("fadeOpacity", () => {
 
   it("returns full opacity for everyone when nothing is focused", () => {
     expect(fadeOpacity("z", null, neighbors)).toBe(1);
+  });
+});
+
+describe("kindMatches", () => {
+  it("matches everything when no filter is active", () => {
+    expect(kindMatches("event", null)).toBe(true);
+  });
+
+  it("matches a kind present in the active set", () => {
+    expect(kindMatches("event", new Set(["event", "document"]))).toBe(true);
+  });
+
+  it("does not match a kind absent from the active set", () => {
+    expect(kindMatches("claim", new Set(["event", "document"]))).toBe(false);
   });
 });
