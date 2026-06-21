@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useUi } from "../stores/ui";
-import { useLocalGraph, useListNodes } from "../api/hooks";
+import { useLocalGraph, useListNodes, useTopConnected } from "../api/hooks";
 import { radialLayout } from "../graph/layout";
 import { GraphSvg } from "../graph/GraphSvg";
 import { NodeGlyph } from "../components/NodeGlyph";
@@ -12,6 +12,7 @@ function GraphPicker() {
   const select = useUi((s) => s.select);
   const [q, setQ] = useState("");
   const { data } = useListNodes(undefined);
+  const { data: topConnected } = useTopConnected(PICK_LIMIT);
 
   const query = q.trim().toLowerCase();
   const matches = query
@@ -54,6 +55,30 @@ function GraphPicker() {
         )}
         {query && matches.length === 0 && (
           <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-3)", textAlign: "center" }}>No matches.</div>
+        )}
+        {!query && topConnected && topConnected.length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ink-2)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>
+              Most connected
+            </div>
+            <div style={{ border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden", background: "var(--surface)" }}>
+              {topConnected.map((n) => (
+                <div
+                  key={n.id}
+                  onClick={() => select(n.id)}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 8, padding: "7px 10px",
+                    cursor: "pointer", fontSize: 13, color: "var(--ink)",
+                    borderBottom: "1px solid var(--line)",
+                  }}
+                >
+                  <NodeGlyph kind={n.kind} size={9} />
+                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.title}</span>
+                  <span style={{ fontSize: 11, color: "var(--ink-3)" }}>{n.degree}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     </div>

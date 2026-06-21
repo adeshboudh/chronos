@@ -1,6 +1,6 @@
 use chronos_core::model::Kind;
 use chronos_core::Problem;
-use chronos_index::{Filters, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
+use chronos_index::{ConnectedNode, Filters, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
 use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
@@ -69,6 +69,11 @@ pub fn query_timeline_impl(
 pub fn local_graph_impl(h: &VaultHandle, id: String, depth: u32) -> Result<LocalGraph, ApiError> {
     let index = h.index.lock();
     Ok(index.local_graph(&id, depth)?)
+}
+
+pub fn top_connected_impl(h: &VaultHandle, limit: i64) -> Result<Vec<ConnectedNode>, ApiError> {
+    let index = h.index.lock();
+    Ok(index.top_connected(limit)?)
 }
 
 // ── mutate inner fns ─────────────────────────────────────────────────────────
@@ -272,6 +277,13 @@ pub fn local_graph(
 ) -> Result<LocalGraph, ApiError> {
     let h = state.current_vault()?;
     local_graph_impl(&h, id, depth)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn top_connected(state: State<'_, AppState>, limit: i64) -> Result<Vec<ConnectedNode>, ApiError> {
+    let h = state.current_vault()?;
+    top_connected_impl(&h, limit)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -532,5 +544,17 @@ mod tests {
         let ids: std::collections::HashSet<_> = g.nodes.iter().map(|n| n.id.as_str()).collect();
         assert!(ids.contains("openai"));
         assert!(ids.contains("launch"));
+    }
+
+    #[test]
+    fn top_connected_ranks_openai_first() {
+        let (_d, h) = make_handle(&[
+            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
+            ("events/launch.md", "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nlinks:\n  - to: openai\n    relation: involves\n---\n"),
+            ("events/funding.md", "---\nkind: event\ntitle: Funding\ndate: 2019-07\nlinks:\n  - to: openai\n    relation: involves\n---\n"),
+        ]);
+        let top = top_connected_impl(&h, 10).unwrap();
+        assert_eq!(top[0].id, "openai");
+        assert_eq!(top[0].degree, 2);
     }
 }

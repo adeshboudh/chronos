@@ -64,6 +64,14 @@ async localGraph(id: string, depth: number) : Promise<Result<LocalGraph, ApiErro
     else return { status: "error", error: e  as any };
 }
 },
+async topConnected(limit: number) : Promise<Result<ConnectedNode[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("top_connected", { limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async upsertNode(draft: Draft, dryRun: boolean) : Promise<Result<NodeDetail, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("upsert_node", { draft, dryRun }) };
@@ -108,6 +116,11 @@ vaultChanged: "vault-changed"
 export type ApiError = { code: "validation"; data: { problems: Problem[] } } | { code: "not_found"; data: { id: string } } | { code: "slug_conflict"; data: { id: string } } | { code: "no_vault" } | { code: "io"; data: { message: string } } | { code: "index"; data: { message: string } }
 export type ClaimStatus = "open" | "supported" | "contested" | "refuted"
 export type Confidence = "established" | "likely" | "disputed" | "speculative"
+/**
+ * One row of the top_connected ranking: a node and its link degree
+ * (count of distinct link rows touching it, either direction).
+ */
+export type ConnectedNode = { id: string; kind: string; title: string; degree: number }
 export type DeleteReport = { id: string; 
 /**
  * IDs whose inbound links now dangle.

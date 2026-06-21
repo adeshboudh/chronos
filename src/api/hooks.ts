@@ -131,3 +131,10 @@ export function useLocalGraph(id: string | null, depth: number) {
     enabled: !!id,
   });
 }
+
+export function useTopConnected(limit = 10) {
+  return useQuery({
+    queryKey: ["topConnected", limit],
+    queryFn: () => unwrap(commands.topConnected(limit)),
+  });
+}

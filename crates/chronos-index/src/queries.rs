@@ -150,6 +150,16 @@ pub struct LocalGraph {
     pub truncated: bool,
 }
 
+/// One row of the top_connected ranking: a node and its link degree
+/// (count of distinct link rows touching it, either direction).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct ConnectedNode {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub degree: i64,
+}
+
 /// Indexed node detail. The markdown body is NOT here — bodies live in files
 /// and FTS only (SD-6.2); plan 3's get_node command reads the file for it.
 #[derive(Debug, Serialize, specta::Type)]
@@ -531,6 +541,33 @@ impl Index {
 
         Ok(LocalGraph { focus: id.to_string(), nodes, edges, truncated })
     }
+
+    /// Most-linked nodes, by distinct link-row count touching each id (either
+    /// direction). Used as a cheap "where do I start" entry point — a sorted
+    /// list, not a graph layout, so it carries no perf-budget or
+    /// all-nodes-graph concerns.
+    pub fn top_connected(&self, limit: i64) -> Result<Vec<ConnectedNode>, IndexError> {
+        let sql = "SELECT n.id, n.kind, n.title, COUNT(*) AS degree
+             FROM (
+                 SELECT from_id AS id FROM links
+                 UNION ALL
+                 SELECT to_id AS id FROM links
+             ) touched
+             JOIN nodes n ON n.id = touched.id
+             GROUP BY n.id
+             ORDER BY degree DESC, n.title ASC
+             LIMIT ?1";
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok(ConnectedNode {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                title: r.get(2)?,
+                degree: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
 }
 
 #[cfg(test)]
@@ -853,5 +890,28 @@ mod tests {
         let g2 = index.local_graph("openai", 2).unwrap();
         assert!(g2.nodes.len() >= g1.nodes.len());
         assert_eq!(g2.nodes.iter().find(|n| n.id == "openai").unwrap().depth, 0);
+    }
+
+    #[test]
+    fn top_connected_ranks_by_link_degree() {
+        let (_d, index) = built_index();
+        // openai is linked from both launch and funding via involves (degree 2);
+        // scaling has no links at all and must not appear.
+        let top = index.top_connected(10).unwrap();
+        let ids: Vec<&str> = top.iter().map(|n| n.id.as_str()).collect();
+        assert!(!ids.contains(&"scaling"));
+        let openai = top.iter().find(|n| n.id == "openai").unwrap();
+        assert_eq!(openai.degree, 2);
+        // sorted descending by degree
+        for i in 1..top.len() {
+            assert!(top[i - 1].degree >= top[i].degree);
+        }
+    }
+
+    #[test]
+    fn top_connected_respects_limit() {
+        let (_d, index) = built_index();
+        let top = index.top_connected(1).unwrap();
+        assert_eq!(top.len(), 1);
     }
 }

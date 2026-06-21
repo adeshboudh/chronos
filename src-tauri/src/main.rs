@@ -85,6 +85,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::reindex,
             commands::query_timeline,
             commands::local_graph,
+            commands::top_connected,
             commands::upsert_node,
             commands::delete_node,
         ])
