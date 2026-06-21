@@ -1,6 +1,6 @@
 use chronos_core::model::Kind;
 use chronos_core::Problem;
-use chronos_index::{Filters, GraphEdge, GraphNode, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
+use chronos_index::{Filters, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
 use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
