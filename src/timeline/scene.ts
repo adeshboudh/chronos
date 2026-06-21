@@ -11,17 +11,20 @@ export const CHIP_TOP_OFFSET = 58;
 export const CHIP_ABOVE_GAP = 8;
 export const CHIP_LANE_H = 52;
 export const CHIP_H = 40;
-export const CHIP_W = 160;
+export const CHIP_W = 160; // point-chip width (also the resting doc/event chip width)
+export const CHIP_MIN_W = 60; // span floor — keeps glyph + start of label visible
+export const CHIP_MAX_W = 260; // span cap — long ranges don't sprawl across the canvas
 export const ERA_LANE_H = 24;
 export const ERA_TOP = 14;
 export const CLAIM_TOP_OFFSET = 43;
 export const CLAIM_LANE_H = 16;
 
-/** Span min render width with next-chip cap (mirrors the old DOM logic). */
+/** Span render width, clamped to [CHIP_MIN_W, CHIP_MAX_W]; never below the floor
+ *  even when a neighbour crowds it, so chip widths stay consistent across zooms. */
 export function spanChipWidth(chip: { x: number; x1: number; nextX0?: number }): number {
-  const desired = Math.max(chip.x1 - chip.x, 60);
+  const desired = Math.min(CHIP_MAX_W, Math.max(chip.x1 - chip.x, CHIP_MIN_W));
   if (chip.nextX0 == null) return desired;
-  return Math.max(4, Math.min(desired, chip.nextX0 - chip.x - 2));
+  return Math.max(CHIP_MIN_W, Math.min(desired, chip.nextX0 - chip.x - 2));
 }
 
 export interface LifeBar {
@@ -68,6 +71,7 @@ export interface HitRect {
   y: number;
   w: number;
   h: number;
+  draggable?: boolean; // below-axis chips/lifespans can be lane-dragged
 }
 
 export interface SceneInput {
@@ -79,6 +83,9 @@ export interface SceneInput {
   offset: number; // pan px applied to every x
   scrollY: number; // vertical scroll of the below-axis lane stack
   scrollYEra: number; // vertical scroll of the above-axis era strip (concepts)
+  laneOverride: Record<string, number>; // user lane drags (below chips/lifespans)
+  laneAnim?: Record<string, number>; // transient fractional lane while a drop/swap tweens
+  drag: { id: string; y: number } | null; // chip being lane-dragged (live top)
   stream: boolean; // false in Tracks mode: skip chips/lifespans/clusters
   ticks: Tick[];
   layout: DomLayout;
@@ -146,6 +153,11 @@ function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
 export function drawScene(s: SceneInput): HitRect[] {
   const { ctx, width, height, axisY, eraStripH, offset, layout, colors, selectedId } = s;
   const hits: HitRect[] = [];
+  // Live connection anchors built as each node is drawn, so selection arrows
+  // attach to the node's *current* rectangle (lane drag, swap tween, scroll all
+  // included) at the edge facing the axis — uniform across kinds. Falls back to
+  // the static nodePos for off-screen/culled nodes.
+  const live: Record<string, { cx: number; cy: number }> = {};
   const ox = offset;
 
   ctx.clearRect(0, 0, width, height);
@@ -211,6 +223,7 @@ export function drawScene(s: SceneInput): HitRect[] {
     glyph(ctx, b.kind, x + 12, top + 10, 8, b.color || col, false);
     label(ctx, b.title, x + 22, top + 10, w - 26, col);
     hits.push({ id: b.id, x: b.x0, y: top, w, h: 20 });
+    live[b.id] = { cx: b.x0 + w / 2, cy: top + 20 }; // bottom edge (faces axis)
   }
   ctx.restore();
   ctx.globalAlpha = 1;
@@ -224,7 +237,10 @@ export function drawScene(s: SceneInput): HitRect[] {
     const x = c.x0 + ox;
     const w = Math.max(c.x1 - c.x0, 80);
     if (x + w < 0 || x > width) continue;
-    const top = axisY + CHIP_TOP_OFFSET + c.lane * CHIP_LANE_H - s.scrollY;
+    const lane = s.laneAnim?.[c.id] ?? s.laneOverride[c.id] ?? c.lane;
+    const top = s.drag?.id === c.id
+      ? s.drag.y
+      : axisY + CHIP_TOP_OFFSET + lane * CHIP_LANE_H - s.scrollY;
     if (top + CHIP_H < axisY || top > height) continue;
     const col = colors.kind.entity;
     ctx.globalAlpha = s.dim(c.id, c.title);
@@ -246,7 +262,8 @@ export function drawScene(s: SceneInput): HitRect[] {
       ctx.globalAlpha = 0.7 * s.dim(c.id, c.title);
       ctx.fillRect(rx, top + CHIP_H - 5, Math.min(rw, x + w - rx), 4);
     }
-    hits.push({ id: c.id, x: c.x0, y: top, w, h: CHIP_H });
+    hits.push({ id: c.id, x: c.x0, y: top, w, h: CHIP_H, draggable: true });
+    live[c.id] = { cx: c.x0 + w / 2, cy: top }; // top edge (faces axis)
   }
   ctx.globalAlpha = 1;
 
@@ -258,15 +275,20 @@ export function drawScene(s: SceneInput): HitRect[] {
       const w = chip.isSpan ? spanChipWidth(chip) : CHIP_W;
       const x = chip.x + ox;
       if (x + w < 0 || x > width) return;
-      const top = axisY - CHIP_ABOVE_GAP - CHIP_H - chip.lane * CHIP_LANE_H;
-      if (top + CHIP_H < 0) return;
-      // connector
-      ctx.globalAlpha = alpha * 0.6;
-      ctx.strokeStyle = col;
-      ctx.beginPath();
-      ctx.moveTo(x + Math.min(CHIP_W, w) / 2, top + CHIP_H);
-      ctx.lineTo(x + Math.min(CHIP_W, w) / 2, axisY - CHIP_ABOVE_GAP);
-      ctx.stroke();
+      const lane = s.laneAnim?.[chip.id] ?? s.laneOverride[chip.id] ?? chip.lane;
+      const top = s.drag?.id === chip.id
+        ? s.drag.y
+        : axisY - CHIP_ABOVE_GAP - CHIP_H - lane * CHIP_LANE_H;
+      if (top + CHIP_H < 0 || top > axisY) return;
+      // connector (only when chip sits in its resting place, above the axis)
+      if (s.drag?.id !== chip.id) {
+        ctx.globalAlpha = alpha * 0.6;
+        ctx.strokeStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(x + Math.min(CHIP_W, w) / 2, top + CHIP_H);
+        ctx.lineTo(x + Math.min(CHIP_W, w) / 2, axisY - CHIP_ABOVE_GAP);
+        ctx.stroke();
+      }
       ctx.globalAlpha = alpha;
       ctx.fillStyle = colors.surface;
       roundRect(ctx, x, top, w, CHIP_H, 3);
@@ -279,14 +301,18 @@ export function drawScene(s: SceneInput): HitRect[] {
       ctx.lineWidth = 1;
       glyph(ctx, chip.kind, x + 12, top + CHIP_H / 2, 10, col, chip.fuzzy);
       label(ctx, chip.title, x + 24, top + CHIP_H / 2, w - 30, colors.ink);
-      hits.push({ id: chip.id, x: chip.x, y: top, w, h: CHIP_H });
+      hits.push({ id: chip.id, x: chip.x, y: top, w, h: CHIP_H, draggable: true });
+      live[chip.id] = { cx: chip.x + Math.min(CHIP_W, w) / 2, cy: top + CHIP_H }; // bottom edge (faces axis)
       return;
     }
     // below axis
     const w = chip.isSpan ? spanChipWidth(chip) : CHIP_W;
     const x = chip.x + ox;
     if (x + w < 0 || x > width) return;
-    const top = axisY + CHIP_TOP_OFFSET + chip.lane * CHIP_LANE_H - s.scrollY;
+    const lane = s.laneAnim?.[chip.id] ?? s.laneOverride[chip.id] ?? chip.lane;
+    const top = s.drag?.id === chip.id
+      ? s.drag.y
+      : axisY + CHIP_TOP_OFFSET + lane * CHIP_LANE_H - s.scrollY;
     if (top + CHIP_H < axisY || top > height) return;
     const anchorX = chip.isSpan ? x + w / 2 : x;
     // connector axis→chip (points only)
@@ -310,7 +336,8 @@ export function drawScene(s: SceneInput): HitRect[] {
     ctx.lineWidth = 1;
     glyph(ctx, chip.kind, x + 12, top + CHIP_H / 2, 10, col, chip.fuzzy);
     label(ctx, chip.title, x + 24, top + CHIP_H / 2, w - 30, colors.ink);
-    hits.push({ id: chip.id, x: chip.x, y: top, w, h: CHIP_H });
+    hits.push({ id: chip.id, x: chip.x, y: top, w, h: CHIP_H, draggable: true });
+    live[chip.id] = { cx: chip.isSpan ? chip.x + w / 2 : chip.x, cy: top }; // top edge (faces axis)
   };
   // below first (so above connectors don't get overdrawn oddly); order is fine either way
   if (s.stream) for (const chip of layout.chips) if (!chip.isAbove) drawChip(chip);
@@ -335,6 +362,7 @@ export function drawScene(s: SceneInput): HitRect[] {
       ctx.lineWidth = 1;
     }
     hits.push({ id: m.id, x: m.x - 9, y: cy - 9, w: 18, h: 18 });
+    live[m.id] = { cx: m.x, cy: cy + 9 }; // bottom tip (faces axis)
   }
   ctx.globalAlpha = 1;
 
@@ -363,40 +391,60 @@ export function drawScene(s: SceneInput): HitRect[] {
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
 
-  // ── selection connection arrows ─────────────────────────────────────────────
+  // ── selection connections: halo + directional endpoint dots ─────────────────
+  // Bezier curves + arrowheads collapse when zoomed out: endpoints converge
+  // horizontally, the cubic's last control point lands on the target, and the
+  // tangent (and thus the arrowhead angle) degenerates. Edges are selection-
+  // scoped (every edge touches the selected node), so they radiate from one
+  // point and don't tangle — represent each as a faint straight tie plus a glow
+  // halo at each end, a hollow dot at the source and a filled dot at the target.
+  // Direction reads from dot fill, not an arrowhead, so nothing degenerates.
   for (const e of s.edges) {
-    const a = s.nodePos[e.fromId];
-    const b = s.nodePos[e.toId];
+    const a = live[e.fromId] ?? s.nodePos[e.fromId];
+    const b = live[e.toId] ?? s.nodePos[e.toId];
     if (!a || !b) continue;
     const sx = a.cx + ox;
     const sy = a.cy;
     const tx = b.cx + ox;
     const ty = b.cy;
-    ctx.strokeStyle = colors.kind[e.relation] ?? colors.accent;
-    ctx.globalAlpha = 0.95;
-    ctx.lineWidth = 2.2;
+    const col = colors.kind[e.relation] ?? colors.accent;
+
+    // faint straight tie — no arrowhead, nothing to degenerate at any zoom
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = 1.5;
     const dash = s.edgeDash[e.relation];
     ctx.setLineDash(dash ? dash.split(",").map(Number) : []);
     ctx.beginPath();
-    if (Math.abs(sy - ty) < 1) {
-      const dip = 46 + Math.min(70, Math.abs(tx - sx) * 0.12);
-      ctx.moveTo(sx, sy);
-      ctx.bezierCurveTo(sx, sy + dip, tx, ty + dip, tx, ty);
-    } else {
-      const mx = (sx + tx) / 2;
-      ctx.moveTo(sx, sy);
-      ctx.bezierCurveTo(mx, sy, mx, ty, tx, ty);
-    }
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(tx, ty);
     ctx.stroke();
-    // arrowhead
-    const ang = Math.atan2(ty - (Math.abs(sy - ty) < 1 ? ty + 1 : sy), tx - (Math.abs(sy - ty) < 1 ? tx : (sx + tx) / 2));
     ctx.setLineDash([]);
-    ctx.fillStyle = colors.kind[e.relation] ?? colors.accent;
+
+    // glow halos at both ends
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(tx - 8 * Math.cos(ang - 0.4), ty - 8 * Math.sin(ang - 0.4));
-    ctx.lineTo(tx - 8 * Math.cos(ang + 0.4), ty - 8 * Math.sin(ang + 0.4));
-    ctx.closePath();
+    ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(tx, ty, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // source: hollow dot (surface-filled, colored ring)
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = col;
+    ctx.fillStyle = colors.surface;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // target: filled dot
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -406,11 +454,11 @@ export function drawScene(s: SceneInput): HitRect[] {
 }
 
 /** Topmost hit at screen (sx,sy) given the current pan offset. */
-export function hitTest(hits: HitRect[], sx: number, sy: number, offset: number): string | null {
+export function hitTest(hits: HitRect[], sx: number, sy: number, offset: number): HitRect | null {
   const lx = sx - offset;
   for (let i = hits.length - 1; i >= 0; i--) {
     const h = hits[i];
-    if (lx >= h.x && lx <= h.x + h.w && sy >= h.y && sy <= h.y + h.h) return h.id;
+    if (lx >= h.x && lx <= h.x + h.w && sy >= h.y && sy <= h.y + h.h) return h;
   }
   return null;
 }

@@ -28,6 +28,7 @@ export function TimelineTracks({
 
   return (
     <div
+      className="tracks-scroll"
       style={{
         position: "absolute",
         left: 0,
@@ -59,6 +60,8 @@ export function TimelineTracks({
               background: rowSelected ? "var(--surface-2)" : "transparent",
             }}
           >
+            {/* Pannable layer: lifespan + role bands (labels stay pinned). */}
+            <div className="track-shift" style={{ position: "absolute", inset: 0 }}>
             {/* Lifespan base bar */}
             {row.lifeX0 != null && row.lifeX1 != null && (
               <div
@@ -137,6 +140,7 @@ export function TimelineTracks({
                 </div>
               );
             })}
+            </div>
 
             {/* Floating left-pinned label pill */}
             <div

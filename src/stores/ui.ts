@@ -46,9 +46,6 @@ interface UiState {
   setLibraryKind: (k: EditingKind | null) => void;
   chipLaneOverrides: Record<string, number>;
   setChipLaneOverride: (id: string, lane: number) => void;
-
-  showRolesPanel: boolean;
-  toggleRolesPanel: () => void;
 }
 
 export const useUi = create<UiState>()(persist((set) => ({
@@ -65,7 +62,6 @@ export const useUi = create<UiState>()(persist((set) => ({
   detailWidth: 384,
   libraryKind: null,
   chipLaneOverrides: {},
-  showRolesPanel: false,
 
   setView: (view) => set({ view }),
   setTimelineMode: (timelineMode) => set({ timelineMode }),
@@ -82,7 +78,6 @@ export const useUi = create<UiState>()(persist((set) => ({
   setDetailWidth: (detailWidth) => set({ detailWidth: Math.max(280, Math.min(detailWidth, 640)) }),
   setLibraryKind: (libraryKind) => set({ libraryKind, view: "library" }),
   setChipLaneOverride: (id, lane) => set((s) => ({ chipLaneOverrides: { ...s.chipLaneOverrides, [id]: lane } })),
-  toggleRolesPanel: () => set((s) => ({ showRolesPanel: !s.showRolesPanel })),
 }), {
   name: "chronos-ui-layout",
   partialize: (s) => ({ chipLaneOverrides: s.chipLaneOverrides }),

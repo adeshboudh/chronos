@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUi } from "../stores/ui";
 import { useTimeline, useListNodes, useNode } from "../api/hooks";
 import type { Viewport } from "../timeline/types";
@@ -65,6 +65,8 @@ export function Timeline() {
   const setTimelineWidth = useUi((s) => s.setTimelineWidth);
   const theme = useUi((s) => s.theme);
   const timelineMode = useUi((s) => s.timelineMode);
+  const chipLaneOverrides = useUi((s) => s.chipLaneOverrides);
+  const setChipLaneOverride = useUi((s) => s.setChipLaneOverride);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -156,9 +158,11 @@ export function Timeline() {
     let maxLane = 0;
     if (layout) for (const c of layout.chips) if (!c.isAbove && c.lane > maxLane) maxLane = c.lane;
     for (const c of lifespans) if (c.lane > maxLane) maxLane = c.lane;
+    // include user lane drags — a chip dragged to a high lane must stay reachable
+    for (const lane of Object.values(chipLaneOverrides)) if (lane > maxLane) maxLane = lane;
     const contentH = CHIP_TOP_OFFSET + maxLane * CHIP_LANE_H + CHIP_H;
     return Math.max(0, contentH - (size.height - axisY) + 20);
-  }, [layout, lifespans, size.height, axisY]);
+  }, [layout, lifespans, chipLaneOverrides, size.height, axisY]);
   maxScrollYRef.current = maxScrollY;
 
   // Vertical scroll extent for the above-axis era strip (concepts + entity ranges).
@@ -252,12 +256,19 @@ export function Timeline() {
   // always sees current data without recreating the callback).
   const sceneRef = useRef({
     layout, lifespans, ticks, nodePos, edges: selectionEdges,
-    selectedId, dim: dimOpacity, axisY, eraStripH, size, stream: timelineMode === "stream",
+    selectedId, dim: dimOpacity, axisY, eraStripH, size,
+    stream: timelineMode === "stream", laneOverride: chipLaneOverrides,
   });
   sceneRef.current = {
     layout, lifespans, ticks, nodePos, edges: selectionEdges,
-    selectedId, dim: dimOpacity, axisY, eraStripH, size, stream: timelineMode === "stream",
+    selectedId, dim: dimOpacity, axisY, eraStripH, size,
+    stream: timelineMode === "stream", laneOverride: chipLaneOverrides,
   };
+  // Live chip lane-drag (imperative — read by drawAll, not React state).
+  const chipDrag = useRef<{ id: string; y: number; startY: number } | null>(null);
+  // Transient fractional-lane tween on drop/swap (imperative, read by drawAll).
+  const laneAnim = useRef<Record<string, number>>({});
+  const animRaf = useRef<number | null>(null);
 
   const drawAll = useCallback((offset: number) => {
     const canvas = canvasRef.current;
@@ -287,6 +298,9 @@ export function Timeline() {
       ticks: sc.ticks,
       layout: sc.layout,
       lifespans: sc.lifespans,
+      laneOverride: sc.laneOverride,
+      laneAnim: laneAnim.current,
+      drag: chipDrag.current,
       colors: colorsRef.current,
       selectedId: sc.selectedId,
       dim: sc.dim,
@@ -302,60 +316,243 @@ export function Timeline() {
   useEffect(() => {
     const raf = requestAnimationFrame(() => drawAll(panOffsetPx));
     return () => cancelAnimationFrame(raf);
-  }, [drawAll, panOffsetPx, layout, lifespans, ticks, nodePos, selectionEdges, selectedId, dimOpacity, size, axisY, eraStripH, theme, timelineMode]);
+  }, [drawAll, panOffsetPx, layout, lifespans, ticks, nodePos, selectionEdges, selectedId, dimOpacity, size, axisY, eraStripH, theme, timelineMode, chipLaneOverrides]);
+
+  // Once a pan commits (viewport changes → trackRows recompute → bands re-render
+  // at their new x), drop the live wrapper translate before paint so it doesn't
+  // double-apply on top of the freshly committed positions.
+  useLayoutEffect(() => {
+    if (tracksWrapRef.current) tracksWrapRef.current.style.setProperty("--pan-x", "0px");
+  }, [trackRows, panOffsetPx]);
 
   // ── interaction ─────────────────────────────────────────────────────────────
+  // A press starts undecided; the FIRST move picks the gesture: vertical drag on a
+  // draggable chip → lane reorder, anything else → pan. A tap (no move) → select.
+  const press = useRef<{ x: number; y: number; offset: number; hit: HitRect | null } | null>(null);
+  const mode = useRef<"none" | "pan" | "chip">("none");
   const drag = useRef<{ startX: number; startOffset: number; lastOffset: number } | null>(null);
   const dragMoved = useRef(false);
   const [dragging, setDragging] = useState(false);
   const panRaf = useRef<number | null>(null);
   const pendingClientX = useRef(0);
+  // Tracks mode bands are React DOM at vp-derived x; pan is imperative (canvas
+  // only), so the bands lag the axis during a drag. Live-translate this wrapper
+  // by the pan delta to keep them in sync; cleared once the committed viewport
+  // re-renders the bands at their new x (layout effect below → no flash).
+  const tracksWrapRef = useRef<HTMLDivElement>(null);
+
+  // Drop-lane collision avoidance — only for below-axis range (span) chips.
+  // Point chips are narrow and stack freely; range chips look broken when they
+  // overlap horizontally, so a span dropped onto an occupied lane gets bumped to
+  // the nearest free lane (downward bias) where its x-extent doesn't collide.
+  // Plan a chip drop. Preferred outcome is a *swap*: the dragged chip takes the
+  // target lane and any range chip it overlaps there is displaced to the dragged
+  // chip's old lane (rows interchange). But a swap is only used if it leaves the
+  // whole zone overlap-free — e.g. dropping a wide span onto a lane holding two
+  // narrow chips would shove a displaced chip on top of a sibling, so instead the
+  // dragged chip is bumped to the nearest free lane and nobody else moves.
+  // Returns the full list of [id, lane] assignments to apply.
+  const planDrop = useCallback(
+    (id: string, target: number, maxLane = Infinity): [string, number][] => {
+      if (!layout) return [[id, target]];
+      // Unified range-box list. The below zone shares one lane space between
+      // event/doc span chips AND entity lifespan bars (both anchor at
+      // CHIP_TOP_OFFSET + lane*CHIP_LANE_H). Above zone holds doc spans only.
+      type Box = { id: string; left: number; right: number; lane: number; above: boolean; kind: string };
+      const boxes: Box[] = [];
+      for (const c of layout.chips)
+        if (c.isSpan)
+          boxes.push({ id: c.id, left: c.x, right: c.x + Math.max(c.x1 - c.x, 60), lane: c.lane, above: c.isAbove, kind: c.kind });
+      for (const c of lifespans)
+        boxes.push({ id: c.id, left: c.x0, right: c.x0 + Math.max(c.x1 - c.x0, 80), lane: c.lane, above: false, kind: "entity" });
+      const me = boxes.find((b) => b.id === id);
+      if (!me) return [[id, target]]; // not a range chip → just place it
+      // Overlap restriction is per node kind: two entities (or two events, …) must
+      // not stack, but an entity and an event may share a lane/time freely.
+      const collides = (a: Box, b: Box) =>
+        a.kind === b.kind && !(a.right + 4 <= b.left || b.right + 4 <= a.left);
+
+      // candidate: swap me → target, displacing overlapped same-kind chips to my old lane.
+      const origLane = chipLaneOverrides[id] ?? me.lane;
+      const displaced = boxes.filter(
+        (b) => b.id !== id && (chipLaneOverrides[b.id] ?? b.lane) === target && collides(me, b),
+      );
+      const swap = new Map<string, number>([[id, target]]);
+      for (const b of displaced) swap.set(b.id, origLane);
+
+      // Only the moved chips need checking, and only at their NEW lanes — ignore
+      // pre-existing overlaps elsewhere (e.g. from older persisted drags) so they
+      // don't veto an otherwise-clean swap. A chip lands cleanly when nothing of
+      // its kind already sits, overlapping, at its destination lane.
+      const effLane = (bid: string) => swap.get(bid) ?? chipLaneOverrides[bid] ?? boxes.find((b) => b.id === bid)!.lane;
+      const landsClean = (mb: Box) =>
+        boxes.every((b) => b.id === mb.id || effLane(b.id) !== swap.get(mb.id) || !collides(mb, b));
+      const moved = [me, ...displaced];
+      if (moved.every(landsClean)) return [...swap.entries()];
+
+      // swap would create an overlap → bump only the dragged chip to a free lane.
+      const laneClear = (lane: number) =>
+        boxes.every((b) => b.id === id || (chipLaneOverrides[b.id] ?? b.lane) !== lane || !collides(me, b));
+      for (let k = 0; k < 200; k++) {
+        if (target + k <= maxLane && laneClear(target + k)) return [[id, target + k]];
+        if (target - k >= 0 && laneClear(target - k)) return [[id, target - k]];
+      }
+      return [[id, target]];
+    },
+    [layout, lifespans, chipLaneOverrides],
+  );
+
+  const baseLaneOf = (cid: string): number => {
+    const c = layout?.chips.find((x) => x.id === cid);
+    if (c) return c.lane;
+    return lifespans.find((x) => x.id === cid)?.lane ?? 0;
+  };
+
+  // Tween a set of chips from a fractional start lane to their resting lane after
+  // a drop/swap. Drives the canvas imperatively (no React renders); laneAnim takes
+  // precedence over laneOverride in the scene, so the override (already committed)
+  // holds the final position while this overlay animates into it.
+  const startLaneAnim = (anims: { id: string; from: number; to: number }[]) => {
+    if (anims.length === 0) return;
+    const DUR = 160;
+    for (const a of anims) laneAnim.current[a.id] = a.from;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - t0) / DUR);
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; // easeInOutQuad
+      for (const a of anims) laneAnim.current[a.id] = a.from + (a.to - a.from) * e;
+      if (t < 1) {
+        drawAll(panOffsetPx);
+        animRaf.current = requestAnimationFrame(tick);
+      } else {
+        for (const a of anims) delete laneAnim.current[a.id];
+        animRaf.current = null;
+        drawAll(panOffsetPx);
+      }
+    };
+    if (animRaf.current != null) cancelAnimationFrame(animRaf.current);
+    animRaf.current = requestAnimationFrame(tick);
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    drag.current = { startX: e.clientX, startOffset: panOffsetPx, lastOffset: panOffsetPx };
-    dragMoved.current = false;
-    setDragging(true);
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    const rect = containerRef.current?.getBoundingClientRect();
+    const hit = rect ? hitTest(hitsRef.current, e.clientX - rect.left, e.clientY - rect.top, panOffsetPx) : null;
+    press.current = { x: e.clientX, y: e.clientY, offset: panOffsetPx, hit };
+    mode.current = "none";
+    dragMoved.current = false;
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!drag.current) return;
-    if (Math.abs(e.clientX - drag.current.startX) > 3) dragMoved.current = true;
-    pendingClientX.current = e.clientX;
-    if (panRaf.current == null) {
-      panRaf.current = requestAnimationFrame(() => {
-        panRaf.current = null;
-        if (!drag.current) return;
-        const offset = drag.current.startOffset + (pendingClientX.current - drag.current.startX);
-        drag.current.lastOffset = offset;
-        drawAll(offset); // imperative: redraw canvas, no React render
-      });
+    const p = press.current;
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    // resolve gesture once past the dead zone
+    if (mode.current === "none") {
+      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      dragMoved.current = true;
+      if (p.hit?.draggable && Math.abs(dy) > Math.abs(dx)) {
+        mode.current = "chip";
+        chipDrag.current = { id: p.hit.id, y: p.hit.y, startY: p.hit.y };
+        setDragging(true);
+      } else {
+        mode.current = "pan";
+        drag.current = { startX: p.x, startOffset: p.offset, lastOffset: p.offset };
+        setDragging(true);
+      }
+    }
+    if (mode.current === "chip" && chipDrag.current) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      chipDrag.current.y = (rect ? e.clientY - rect.top : e.clientY) - CHIP_H / 2;
+      if (panRaf.current == null) {
+        panRaf.current = requestAnimationFrame(() => { panRaf.current = null; drawAll(panOffsetPx); });
+      }
+    } else if (mode.current === "pan" && drag.current) {
+      pendingClientX.current = e.clientX;
+      if (panRaf.current == null) {
+        panRaf.current = requestAnimationFrame(() => {
+          panRaf.current = null;
+          if (!drag.current) return;
+          const offset = drag.current.startOffset + (pendingClientX.current - drag.current.startX);
+          drag.current.lastOffset = offset;
+          drawAll(offset); // imperative redraw, no React render
+          // keep tracks-mode DOM bands locked to the panning axis (labels stay
+          // pinned — only .track-shift layers read --pan-x)
+          if (tracksWrapRef.current) tracksWrapRef.current.style.setProperty("--pan-x", `${offset - panOffsetPx}px`);
+        });
+      }
     }
   };
-  const onPointerUp = (e: React.PointerEvent) => {
+  // Commit the in-flight gesture. Driven from pointerup, but also from
+  // pointercancel / lostpointercapture: on WebKitGTK a captured pointer's
+  // release frequently arrives as one of those instead of pointerup, which
+  // otherwise left a dragged chip "carried" until the next click. `mode` is
+  // cleared up front so a duplicate event (e.g. up then lostcapture) no-ops.
+  // `allowTap` is false for cancel-style events (no reliable hit / intent).
+  const commitGesture = (e: React.PointerEvent, allowTap: boolean) => {
     if (panRaf.current != null) { cancelAnimationFrame(panRaf.current); panRaf.current = null; }
-    const d = drag.current;
-    drag.current = null;
+    const p = press.current;
+    const m = mode.current;
+    press.current = null;
+    mode.current = "none";
     setDragging(false);
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    if (dragMoved.current && d) {
+    // release after clearing state — releasePointerCapture can synchronously
+    // dispatch lostpointercapture, which re-enters here; the cleared mode no-ops it.
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already released */ }
+
+    if (m === "chip" && chipDrag.current) {
+      const cd = chipDrag.current;
+      chipDrag.current = null;
+      const meta = layout?.chips.find((c) => c.id === cd.id);
+      let plan: [string, number][];
+      let fracFrom: number; // dragged chip's fractional lane at the moment of release
+      if (meta?.isAbove) {
+        // above-axis chips stack upward from the axis; invert the resting formula
+        // and clamp to the lanes that actually fit in the above band.
+        const frac = (axisY - CHIP_ABOVE_GAP - CHIP_H - cd.y) / CHIP_LANE_H;
+        const maxAbove = Math.max(0, Math.floor((axisY - CHIP_ABOVE_GAP - CHIP_H) / CHIP_LANE_H));
+        const target = Math.min(Math.max(0, Math.round(frac)), maxAbove);
+        fracFrom = Math.max(0, Math.min(frac, maxAbove));
+        plan = planDrop(cd.id, target, maxAbove);
+      } else {
+        const frac = (cd.y - axisY - CHIP_TOP_OFFSET + scrollYRef.current) / CHIP_LANE_H;
+        const target = Math.max(0, Math.round(frac));
+        fracFrom = Math.max(0, frac);
+        plan = planDrop(cd.id, target);
+      }
+      // tween: dragged chip animates from its drop position, displaced chips from
+      // their current lane, all into the freshly committed resting lanes.
+      const anims = plan.map(([pid, toLane]) => ({
+        id: pid,
+        from: pid === cd.id ? fracFrom : (chipLaneOverrides[pid] ?? baseLaneOf(pid)),
+        to: toLane,
+      }));
+      for (const [pid, plane] of plan) setChipLaneOverride(pid, plane);
+      startLaneAnim(anims);
+      return;
+    }
+    if (m === "pan" && drag.current) {
+      const d = drag.current;
+      drag.current = null;
       const dPx = d.lastOffset - d.startOffset;
       const cur = useUi.getState().viewport;
       setViewport({ centerDay: cur.centerDay - dPx * cur.dpp, dpp: cur.dpp });
       return;
     }
-    // click → hit-test
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) { select(null); return; }
-    const id = hitTest(hitsRef.current, e.clientX - rect.left, e.clientY - rect.top, panOffsetPx);
-    if (!id) { select(null); return; }
-    if (id.startsWith("cluster:")) {
-      const [, c, start, end] = id.split(":");
+    if (!allowTap) return;
+    // tap → select whatever was under the press
+    const hit = p?.hit ?? null;
+    if (!hit) { select(null); return; }
+    if (hit.id.startsWith("cluster:")) {
+      const [, c, start, end] = hit.id.split(":");
       const span = Number(end) - Number(start);
       setViewport({ centerDay: Number(c), dpp: Math.max(0.01, (span * 2) / Math.max(1, size.width)) });
       return;
     }
-    select(id);
+    select(hit.id);
   };
+  const onPointerUp = (e: React.PointerEvent) => commitGesture(e, true);
+  const onPointerCancel = (e: React.PointerEvent) => commitGesture(e, false);
 
   const onWheel = (e: React.WheelEvent) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -391,11 +588,15 @@ export function Timeline() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onPointerCancel}
     >
       <canvas ref={canvasRef} style={{ position: "absolute", inset: 0 }} />
 
       {timelineMode === "tracks" && (
-        <TimelineTracks rows={trackRows} axisY={axisY} width={size.width} height={size.height} />
+        <div ref={tracksWrapRef} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+          <TimelineTracks rows={trackRows} axisY={axisY} width={size.width} height={size.height} />
+        </div>
       )}
 
       {/* Zone labels */}

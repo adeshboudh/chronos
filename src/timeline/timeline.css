@@ -13,3 +13,11 @@
   touch-action: none;
 }
 .timeline.dragging { cursor: grabbing; }
+
+/* Tracks mode: scrollable but no visible scrollbar. */
+.tracks-scroll { scrollbar-width: none; -ms-overflow-style: none; }
+.tracks-scroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+/* Only the band/lifespan layer pans with the axis; --pan-x is set imperatively
+   on the wrapper each pan frame. Label pills stay left-pinned (no transform). */
+.track-shift { transform: translateX(var(--pan-x, 0px)); will-change: transform; }

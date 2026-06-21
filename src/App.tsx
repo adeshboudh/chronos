@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Library } from "./views/Library";
@@ -6,7 +6,6 @@ import { Timeline } from "./views/Timeline";
 import { Detail } from "./views/Detail";
 import { VaultPicker } from "./views/VaultPicker";
 import { ProblemsPanel } from "./components/ProblemsPanel";
-import { RolesPanel } from "./components/RolesPanel";
 import { EditModal } from "./components/EditModal";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { Titlebar } from "./components/Titlebar";
@@ -46,8 +45,6 @@ export default function App() {
   const setViewport = useUi((s) => s.setViewport);
   const theme = useUi((s) => s.theme);
   const showProblems = useUi((s) => s.showProblems);
-  const showRolesPanel = useUi((s) => s.showRolesPanel);
-  const toggleRolesPanel = useUi((s) => s.toggleRolesPanel);
   const toggleProblems = useUi((s) => s.toggleProblems);
   const search = useUi((s) => s.search);
   const setSearch = useUi((s) => s.setSearch);
@@ -60,7 +57,12 @@ export default function App() {
   const getExtent = useTimelineExtent();
   const reindex = useReindex();
 
-  useEffect(() => {
+  // Layout effect (not passive): the attribute must land in the commit phase so
+  // child passive effects — notably Timeline's canvas color sampling, which reads
+  // getComputedStyle — see the new theme. Passive effects run child→parent, so a
+  // useEffect here would apply the attribute AFTER Timeline already sampled the
+  // stale theme, leaving the canvas one theme behind until the next redraw.
+  useLayoutEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
@@ -287,7 +289,6 @@ export default function App() {
       <StatusBar vaultPath={vaultInfo.path} zoomLabel={zoomLabel} />
 
       {showProblems && <ProblemsPanel onClose={toggleProblems} />}
-      {showRolesPanel && <RolesPanel onClose={toggleRolesPanel} />}
       {editing && <EditModal />}
     </div>
   );
