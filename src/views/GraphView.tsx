@@ -1,8 +1,64 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useUi } from "../stores/ui";
-import { useLocalGraph } from "../api/hooks";
+import { useLocalGraph, useListNodes } from "../api/hooks";
 import { radialLayout } from "../graph/layout";
 import { GraphSvg } from "../graph/GraphSvg";
+import { NodeGlyph } from "../components/NodeGlyph";
+import { IconSearch } from "../components/icons";
+
+const PICK_LIMIT = 8;
+
+function GraphPicker() {
+  const select = useUi((s) => s.select);
+  const [q, setQ] = useState("");
+  const { data } = useListNodes(undefined);
+
+  const query = q.trim().toLowerCase();
+  const matches = query
+    ? (data?.items ?? []).filter((n) => n.title.toLowerCase().includes(query)).slice(0, PICK_LIMIT)
+    : [];
+
+  return (
+    <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: 360 }}>
+        <div style={{ color: "var(--ink-3)", fontStyle: "italic", marginBottom: 14, textAlign: "center" }}>
+          Select a node to see its connections.
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+          <IconSearch size={13} />
+          <input
+            autoFocus
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Find a node…"
+            style={{ flex: 1, border: "none", outline: "none", background: "transparent", color: "var(--ink)", fontSize: 13 }}
+          />
+        </div>
+        {matches.length > 0 && (
+          <div style={{ marginTop: 8, border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden", background: "var(--surface)" }}>
+            {matches.map((n) => (
+              <div
+                key={n.id}
+                onClick={() => select(n.id)}
+                style={{
+                  display: "flex", alignItems: "center", gap: 8, padding: "7px 10px",
+                  cursor: "pointer", fontSize: 13, color: "var(--ink)",
+                  borderBottom: "1px solid var(--line)",
+                }}
+              >
+                <NodeGlyph kind={n.kind} size={9} />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.title}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {query && matches.length === 0 && (
+          <div style={{ marginTop: 8, fontSize: 12, color: "var(--ink-3)", textAlign: "center" }}>No matches.</div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function GraphView() {
   const selectedId = useUi((s) => s.selectedId);
@@ -14,11 +70,7 @@ export function GraphView() {
   const layout = useMemo(() => (data ? radialLayout(data) : null), [data]);
 
   if (!selectedId) {
-    return (
-      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-3)", fontStyle: "italic" }}>
-        Select a node to see its connections.
-      </div>
-    );
+    return <GraphPicker />;
   }
 
   return (
