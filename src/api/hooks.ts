@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands } from "./client";
 import { keys } from "./keys";
-import type { Draft, NodeDetail, Filters, TimelineWindow, LocalGraph } from "./client";
+import type { Draft, NodeDetail, Filters, TimelineWindow, LocalGraph, FullGraph } from "./client";
 import type { VaultInfo } from "../bindings";
 
 // unwrap the tauri-specta Result envelope
@@ -69,6 +69,9 @@ export function useUpsert() {
         qc.setQueryData(keys.node(detail.id), detail);
         qc.invalidateQueries({ queryKey: ["list"] });
         qc.invalidateQueries({ queryKey: ["timeline"] });
+        qc.invalidateQueries({ queryKey: ["fullGraph"] });
+        qc.invalidateQueries({ queryKey: ["localGraph"] });
+        qc.invalidateQueries({ queryKey: ["topConnected"] });
       }
     },
   });
@@ -82,6 +85,9 @@ export function useDelete() {
       qc.removeQueries({ queryKey: keys.node(report.id) });
       qc.invalidateQueries({ queryKey: ["list"] });
       qc.invalidateQueries({ queryKey: ["timeline"] });
+      qc.invalidateQueries({ queryKey: ["fullGraph"] });
+      qc.invalidateQueries({ queryKey: ["localGraph"] });
+      qc.invalidateQueries({ queryKey: ["topConnected"] });
     },
   });
 }
@@ -136,5 +142,12 @@ export function useTopConnected(limit = 10) {
   return useQuery({
     queryKey: ["topConnected", limit],
     queryFn: () => unwrap(commands.topConnected(limit)),
+  });
+}
+
+export function useFullGraph() {
+  return useQuery<FullGraph>({
+    queryKey: ["fullGraph"],
+    queryFn: () => unwrap(commands.fullGraph()),
   });
 }
