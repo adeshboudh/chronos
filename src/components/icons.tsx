@@ -128,3 +128,15 @@ export function IconRefresh({ size = 14 }: IconProps) {
     </svg>
   );
 }
+
+export function IconGraph({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" {...base}>
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="18" cy="9" r="2.5" />
+      <circle cx="9" cy="18" r="2.5" />
+      <line x1="8" y1="7" x2="16" y2="8.5" />
+      <line x1="7" y1="8" x2="8.5" y2="16" />
+    </svg>
+  );
+}

@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands } from "./client";
 import { keys } from "./keys";
-import type { Draft, NodeDetail, Filters, TimelineWindow } from "./client";
+import type { Draft, NodeDetail, Filters, TimelineWindow, LocalGraph } from "./client";
 import type { VaultInfo } from "../bindings";
 
 // unwrap the tauri-specta Result envelope
@@ -121,5 +121,13 @@ export function useTimeline(window: TimelineWindow, filters?: Filters, enabled =
     enabled,
     // keepPreviousData (v5): show the last slice while the next window loads → no flicker on pan.
     placeholderData: (prev) => prev,
+  });
+}
+
+export function useLocalGraph(id: string | null, depth: number) {
+  return useQuery({
+    queryKey: ["localGraph", id, depth],
+    queryFn: () => unwrap(commands.localGraph(id!, depth)),
+    enabled: !!id,
   });
 }

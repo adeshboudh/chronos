@@ -59,3 +59,10 @@ describe("search", () => {
     expect(useUi.getState().search).toBe("cuban");
   });
 });
+
+describe("graph", () => {
+  it("setGraphDepth updates graphDepth", () => {
+    useUi.getState().setGraphDepth(3);
+    expect(useUi.getState().graphDepth).toBe(3);
+  });
+});

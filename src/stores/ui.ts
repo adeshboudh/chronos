@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type View = "library" | "timeline";
+export type View = "library" | "timeline" | "graph";
 export type TimelineMode = "stream" | "tracks";
 export type EditingKind = "event" | "document" | "entity" | "concept" | "claim";
 export type EditingState = { kind: EditingKind; editingId: string | null; entityType?: string } | null;
@@ -25,12 +25,14 @@ interface UiState {
   theme: "light" | "dark";
   showProblems: boolean;
   search: string;
+  graphDepth: 1 | 2 | 3;
   // App shell
   sidebarCollapsed: boolean;
   detailWidth: number;
   libraryKind: EditingKind | null; // kind filter driven by the sidebar nav
 
   setView: (v: View) => void;
+  setGraphDepth: (d: 1 | 2 | 3) => void;
   setTimelineMode: (m: TimelineMode) => void;
   select: (id: string | null) => void;
   setViewport: (vp: ViewportState) => void;
@@ -58,12 +60,14 @@ export const useUi = create<UiState>()(persist((set) => ({
   theme: "light",
   showProblems: false,
   search: "",
+  graphDepth: 1,
   sidebarCollapsed: false,
   detailWidth: 384,
   libraryKind: null,
   chipLaneOverrides: {},
 
   setView: (view) => set({ view }),
+  setGraphDepth: (graphDepth) => set({ graphDepth }),
   setTimelineMode: (timelineMode) => set({ timelineMode }),
   select: (id) => set({ selectedId: id, editing: null }),
   setViewport: (viewport) => set({ viewport }),
