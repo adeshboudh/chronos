@@ -56,6 +56,14 @@ async queryTimeline(window: TimelineWindow, filters: Filters | null, mode: strin
     else return { status: "error", error: e  as any };
 }
 },
+async localGraph(id: string, depth: number) : Promise<Result<LocalGraph, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("local_graph", { id, depth }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async upsertNode(draft: Draft, dryRun: boolean) : Promise<Result<NodeDetail, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("upsert_node", { draft, dryRun }) };
@@ -131,12 +139,33 @@ export type EventDate = { Point: string } | { Range: { start: string; end: strin
  * persisted by a Lens (SD-6.3).
  */
 export type Filters = { tags?: string[]; entities?: string[]; concepts?: string[] }
+/**
+ * One edge in a local graph: source, target, relation, and optional metadata.
+ */
+export type GraphEdge = { from: string; to: string; relation: string; role: string | null; confidence: string | null; note: string | null }
+/**
+ * One node in a local graph: id, kind, title, and BFS depth from focus.
+ */
+export type GraphNode = { id: string; kind: string; title: string; 
+/**
+ * BFS hops from the focus node; 0 = focus.
+ */
+depth: number }
 export type IndexReport = { indexed: number; removed: number; problem_count: number }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
  * Typed, annotated edge (§5.6). Field order is the canonical frontmatter order.
  */
 export type Link = { to: string; relation: Relation; role?: string | null; confidence?: Confidence | null; note?: string | null; sources: string[] }
+/**
+ * Result of a local_graph query: focus node id, all reachable nodes, edges
+ * connecting them, and a flag if the graph was truncated at NODE_CAP.
+ */
+export type LocalGraph = { focus: string; nodes: GraphNode[]; edges: GraphEdge[]; 
+/**
+ * true if NODE_CAP was hit before the requested depth was fully expanded.
+ */
+truncated: boolean }
 export type NodeDetail = { id: string; kind: string; title: string; body: string; 
 /**
  * Node fields serialized as JSON (for form hydration).

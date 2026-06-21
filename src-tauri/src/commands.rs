@@ -1,6 +1,6 @@
 use chronos_core::model::Kind;
 use chronos_core::Problem;
-use chronos_index::{Filters, IndexReport, NodeSummary, Page, TimelineSlice, TimelineWindow};
+use chronos_index::{Filters, GraphEdge, GraphNode, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
 use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
@@ -64,6 +64,11 @@ pub fn query_timeline_impl(
     let filters = filters.unwrap_or_default();
     let index = h.index.lock();
     Ok(index.query_timeline(window, &filters, TIMELINE_CAP)?)
+}
+
+pub fn local_graph_impl(h: &VaultHandle, id: String, depth: u32) -> Result<LocalGraph, ApiError> {
+    let index = h.index.lock();
+    Ok(index.local_graph(&id, depth)?)
 }
 
 // ── mutate inner fns ─────────────────────────────────────────────────────────
@@ -256,6 +261,17 @@ pub fn query_timeline(
 ) -> Result<TimelineSlice, ApiError> {
     let h = state.current_vault()?;
     query_timeline_impl(&h, window, filters, mode)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn local_graph(
+    state: State<'_, AppState>,
+    id: String,
+    depth: u32,
+) -> Result<LocalGraph, ApiError> {
+    let h = state.current_vault()?;
+    local_graph_impl(&h, id, depth)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -503,5 +519,18 @@ mod tests {
         };
         let slice = query_timeline_impl(&h, win, None, None).unwrap();
         assert!(slice.marks.iter().any(|m| m.title == "Spike Event"));
+    }
+
+    #[test]
+    fn local_graph_returns_focus_neighborhood() {
+        let (_d, h) = make_handle(&[
+            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
+            ("events/launch.md", "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nlinks:\n  - to: openai\n    relation: involves\n---\n"),
+        ]);
+        let g = local_graph_impl(&h, "openai".into(), 1).unwrap();
+        assert_eq!(g.focus, "openai");
+        let ids: std::collections::HashSet<_> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert!(ids.contains("openai"));
+        assert!(ids.contains("launch"));
     }
 }
