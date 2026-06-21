@@ -1,6 +1,7 @@
 import { useNode, useDelete } from "../api/hooks";
 import { useUi } from "../stores/ui";
 import { NodeGlyph } from "../components/NodeGlyph";
+import { MiniGraph } from "../components/MiniGraph";
 import type { EditingKind } from "../stores/ui";
 import type { ResolvedLink } from "../bindings";
 
@@ -275,6 +276,8 @@ export function Detail() {
             ))}
           </>
         )}
+
+        <MiniGraph nodeId={node.id} />
 
         {node.entities.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 }}>
