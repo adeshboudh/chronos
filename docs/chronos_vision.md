@@ -1,10 +1,10 @@
 # Chronos — Product Vision Document
 
-> **Version:** 0.3
-> **Date:** June 11, 2026
+> **Version:** 0.4
+> **Date:** June 21, 2026
 > **Status:** Refined Draft
 > **Author:** Adesh Boudh
-> **Changes from v0.2:** see §18 Changelog
+> **Changes from v0.3:** see §18 Changelog
 
 ---
 
@@ -436,7 +436,6 @@ Full-text search (titles, bodies, tags, aliases), Lenses (saved views), Problems
 - Browser web clipper extension.
 - HTML-clip attachments (PDF/Markdown/URL first).
 - Second theme (dark + light both = v1.x).
-- Global all-nodes graph view (see §13 — permanent non-goal).
 - EDTF `?` (uncertain) qualifier.
 
 ---
@@ -452,7 +451,7 @@ Full-text search (titles, bodies, tags, aliases), Lenses (saved views), Problems
 | Typed, annotated relationships   | Every link carries a meaningful relation type; interpretive links carry reasoning, confidence, and sources.                   |
 | Progressive complexity           | Simple entry for beginners; deep graph tools for power users.                                                                 |
 | No AI as a crutch                | The app must be fully usable without LLMs. AI is an add-on, not a foundation.                                                 |
-| Performance is a feature         | Budgets, not vibes: 10k-node vault reindexes in < 5 s; timeline pans at 60 fps; search returns in < 100 ms; cold start < 2 s. |
+| Performance is a feature         | Budgets, not vibes: 10k-node vault reindexes in < 5 s; timeline pans at 60 fps; search returns in < 100 ms; cold start < 2 s; full-vault force graph stays interactive at ≥ 30 fps up to 10k nodes. |
 
 ---
 
@@ -466,7 +465,7 @@ Chronos explicitly does **not** aim to be:
 - A generic mind-map toy or whiteboard app.
 - A cloud-first SaaS product.
 - An AI-dependent assistant.
-- A global graph visualiser. The all-nodes "hairball" view is decoration, not reasoning; Chronos ships local graphs around a focus node, permanently.
+- ~~A global graph visualiser~~ — **reversed in v0.4** (see §18 changelog). The Graph tab's primary surface is now a full-vault, physics-based (`d3-force`) topology view; `local_graph`/the Detail panel's mini-graph remain for scoped, depth-limited context and are not removed.
 
 The product focuses narrowly on individual, temporal, source-grounded reasoning.
 
@@ -564,4 +563,15 @@ The schema stays small because modeling questions are answered by _patterns_, no
 
 ---
 
-This document represents the refined product vision for Chronos v0.3. All subsequent architecture, design, and engineering decisions should trace back to the principles, scope, and milestone gates defined here.
+## 18b. Changelog — v0.3 → v0.4 (2026-06-21)
+
+**Changed**
+
+- §13 **Reversed the global-graph non-goal.** The original reasoning ("decoration, not reasoning") didn't hold once the actual need was identified: a primary visual navigation surface for a technical user base, not a decorative add-on. Local-graph-only was found insufficient for vault-wide exploration during M2 dogfooding.
+- §11 Removed "Global all-nodes graph view" from Excluded-from-v1.
+- §12 Added an explicit perf budget for the full-vault force graph (≥ 30 fps @ 10k nodes).
+- The Graph tab's full-vault view is physics-based (`d3-force`), not the deterministic radial layout used by `local_graph`'s consumers; `local_graph` itself is unchanged and continues to back the Detail panel's mini-graph.
+
+---
+
+This document represents the refined product vision for Chronos v0.4. All subsequent architecture, design, and engineering decisions should trace back to the principles, scope, and milestone gates defined here.
