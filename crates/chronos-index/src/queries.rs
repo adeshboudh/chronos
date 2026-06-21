@@ -1,6 +1,8 @@
 //! Read-only query surface (SD-6.3). M0 scope: list, detail, problems.
 //! query_timeline lands M1, local_graph M2, search M3.
 
+use std::collections::{HashMap, HashSet};
+
 use chronos_core::model::Kind;
 use chronos_core::problem::{Problem, ProblemCode};
 use serde::{Deserialize, Serialize};
@@ -116,6 +118,38 @@ pub struct ResolvedLink {
     pub sources: Vec<String>,
 }
 
+/// One node in a local graph: id, kind, title, and BFS depth from focus.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct GraphNode {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    /// BFS hops from the focus node; 0 = focus.
+    pub depth: u32,
+}
+
+/// One edge in a local graph: source, target, relation, and optional metadata.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct GraphEdge {
+    pub from: String,
+    pub to: String,
+    pub relation: String,
+    pub role: Option<String>,
+    pub confidence: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Result of a local_graph query: focus node id, all reachable nodes, edges
+/// connecting them, and a flag if the graph was truncated at NODE_CAP.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct LocalGraph {
+    pub focus: String,
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    /// true if NODE_CAP was hit before the requested depth was fully expanded.
+    pub truncated: bool,
+}
+
 /// Indexed node detail. The markdown body is NOT here — bodies live in files
 /// and FTS only (SD-6.2); plan 3's get_node command reads the file for it.
 #[derive(Debug, Serialize, specta::Type)]
@@ -200,6 +234,9 @@ fn build_where(kind: Option<Kind>, f: &Filters) -> (String, Vec<String>) {
     }
     (clauses.join(" AND "), params)
 }
+
+/// Type alias for raw link data from the database: (from_id, to_id, relation, role, confidence, note).
+type RawEdge = (String, String, String, Option<String>, Option<String>, Option<String>);
 
 impl Index {
     /// Library view query: sorted by sort_key then title, undated last (SD-7.2).
@@ -394,6 +431,105 @@ impl Index {
             inbound,
             problems,
         }))
+    }
+
+    /// All link rows touching any id in `frontier` (either direction).
+    fn neighbor_edges(&self, frontier: &[String]) -> Result<Vec<RawEdge>, IndexError> {
+        if frontier.is_empty() {
+            return Ok(vec![]);
+        }
+        let ph = std::iter::repeat_n("?", frontier.len()).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT from_id, to_id, relation, role, confidence, note FROM links \
+             WHERE from_id IN ({ph}) OR to_id IN ({ph})"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        // bind the frontier ids twice (once per IN clause)
+        let params = frontier.iter().chain(frontier.iter());
+        let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Local graph around `id`: BFS over `links` up to `depth` (clamped 1..=3),
+    /// capped at NODE_CAP nodes. Edges with an unresolved endpoint are dropped.
+    pub fn local_graph(&self, id: &str, depth: u32) -> Result<LocalGraph, IndexError> {
+        use rusqlite::OptionalExtension;
+        const NODE_CAP: usize = 150;
+        let depth = depth.clamp(1, 3);
+
+        let exists: bool = self
+            .conn
+            .query_row("SELECT 1 FROM nodes WHERE id = ?1", [id], |_| Ok(true))
+            .optional()?
+            .unwrap_or(false);
+        if !exists {
+            return Ok(LocalGraph { focus: id.to_string(), nodes: vec![], edges: vec![], truncated: false });
+        }
+
+        let mut visited: HashMap<String, u32> = HashMap::new();
+        visited.insert(id.to_string(), 0);
+        let mut frontier = vec![id.to_string()];
+        let mut edge_set: HashSet<(String, String, String)> = HashSet::new();
+        let mut edges: Vec<GraphEdge> = vec![];
+        let mut truncated = false;
+
+        for d in 0..depth {
+            if frontier.is_empty() {
+                break;
+            }
+            let raw = self.neighbor_edges(&frontier)?;
+            let mut next: Vec<String> = vec![];
+            for (from, to, relation, role, confidence, note) in raw {
+                if edge_set.insert((from.clone(), to.clone(), relation.clone())) {
+                    edges.push(GraphEdge { from: from.clone(), to: to.clone(), relation, role, confidence, note });
+                }
+                for endpoint in [from, to] {
+                    if !visited.contains_key(&endpoint) {
+                        if visited.len() >= NODE_CAP {
+                            truncated = true;
+                            continue;
+                        }
+                        visited.insert(endpoint.clone(), d + 1);
+                        next.push(endpoint);
+                    }
+                }
+            }
+            frontier = next;
+        }
+
+        // resolve kind + title for every visited id in one query
+        let ids: Vec<String> = visited.keys().cloned().collect();
+        let ph = std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(",");
+        let sql = format!("SELECT id, kind, title FROM nodes WHERE id IN ({ph})");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?;
+        let mut meta: HashMap<String, (String, String)> = HashMap::new();
+        for row in rows {
+            let (i, k, t) = row?;
+            meta.insert(i, (k, t));
+        }
+
+        let mut nodes: Vec<GraphNode> = visited
+            .iter()
+            .filter_map(|(nid, &dpt)| {
+                meta.get(nid).map(|(k, t)| GraphNode {
+                    id: nid.clone(),
+                    kind: k.clone(),
+                    title: t.clone(),
+                    depth: dpt,
+                })
+            })
+            .collect();
+        nodes.sort_by(|a, b| a.depth.cmp(&b.depth).then(a.id.cmp(&b.id)));
+
+        let nodeset: HashSet<&String> = nodes.iter().map(|n| &n.id).collect();
+        edges.retain(|e| nodeset.contains(&e.from) && nodeset.contains(&e.to));
+
+        Ok(LocalGraph { focus: id.to_string(), nodes, edges, truncated })
     }
 }
 
@@ -668,5 +804,54 @@ mod tests {
         let slice = index.query_timeline(win, &Filters::default(), 2).unwrap();
         assert_eq!(slice.marks.len(), 2);
         assert!(slice.truncated);
+    }
+
+    #[test]
+    fn local_graph_depth1_returns_focus_and_neighbors() {
+        let (_d, index) = built_index();
+        let g = index.local_graph("openai", 1).unwrap();
+        assert_eq!(g.focus, "openai");
+        assert!(!g.truncated);
+        // focus + the two events that link to it
+        let ids: std::collections::HashSet<_> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert!(ids.contains("openai"));
+        assert!(ids.contains("launch"));
+        assert!(ids.contains("funding"));
+        // depth assignment
+        assert_eq!(g.nodes.iter().find(|n| n.id == "openai").unwrap().depth, 0);
+        assert_eq!(g.nodes.iter().find(|n| n.id == "launch").unwrap().depth, 1);
+        // two involves edges
+        assert_eq!(g.edges.iter().filter(|e| e.relation == "involves").count(), 2);
+    }
+
+    #[test]
+    fn local_graph_isolated_node_returns_only_focus() {
+        let (_d, index) = built_index();
+        // scaling concept has no links
+        let g = index.local_graph("scaling", 1).unwrap();
+        assert_eq!(g.nodes.len(), 1);
+        assert_eq!(g.nodes[0].id, "scaling");
+        assert!(g.edges.is_empty());
+        assert!(!g.truncated);
+    }
+
+    #[test]
+    fn local_graph_missing_focus_is_empty_not_error() {
+        let (_d, index) = built_index();
+        let g = index.local_graph("ghost", 2).unwrap();
+        assert_eq!(g.focus, "ghost");
+        assert!(g.nodes.is_empty());
+        assert!(g.edges.is_empty());
+    }
+
+    #[test]
+    fn local_graph_depth2_expands_neighbors_of_neighbors() {
+        let (_d, index) = built_index();
+        // from openai: depth1 = launch, funding; depth2 = nothing new here, so
+        // just assert depth2 >= depth1 node count and focus depth still 0.
+        let g1 = index.local_graph("openai", 1).unwrap();
+        let g2 = index.local_graph("openai", 2).unwrap();
+        assert!(g2.nodes.len() >= g1.nodes.len());
+        assert_eq!(g2.nodes.iter().find(|n| n.id == "openai").unwrap().depth, 0);
     }
 }
