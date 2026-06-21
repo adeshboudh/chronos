@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createSimulation } from "./forceSim";
+import { createSimulation, COLLIDE_RADIUS } from "./forceSim";
 import type { GraphNode, GraphEdge } from "../bindings";
 
 const nodes: GraphNode[] = [
@@ -36,5 +36,29 @@ describe("createSimulation", () => {
     const byId = new Map(sim.nodes().map((n) => [n.id, n]));
     expect(byId.get("a")?.kind).toBe("event");
     expect(byId.get("a")?.title).toBe("A");
+  });
+
+  it("keeps nodes apart by at least the collide radius after settling", () => {
+    const sim = createSimulation(nodes, edges);
+    sim.stop();
+    for (let i = 0; i < 300; i++) sim.tick();
+    const out = sim.nodes();
+    for (let i = 0; i < out.length; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        const d = Math.hypot((out[i].x ?? 0) - (out[j].x ?? 0), (out[i].y ?? 0) - (out[j].y ?? 0));
+        expect(d).toBeGreaterThanOrEqual(COLLIDE_RADIUS * 2 - 1); // small float slack
+      }
+    }
+  });
+
+  it("respects a pinned node's fx/fy across ticks", () => {
+    const sim = createSimulation(nodes, edges);
+    sim.stop();
+    const pinned = sim.nodes().find((n) => n.id === "a")!;
+    pinned.fx = 500;
+    pinned.fy = -500;
+    for (let i = 0; i < 50; i++) sim.tick();
+    expect(pinned.x).toBe(500);
+    expect(pinned.y).toBe(-500);
   });
 });

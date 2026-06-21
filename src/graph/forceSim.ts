@@ -3,6 +3,7 @@ import {
   forceManyBody,
   forceLink,
   forceCenter,
+  forceCollide,
   type Simulation,
   type SimulationNodeDatum,
 } from "d3-force";
@@ -20,22 +21,34 @@ interface SimLink {
   relation: string;
 }
 
+/** Node draw radius — kept in sync with GraphCanvas's NODE_R; collide force
+ *  pads it so circles never visually overlap regardless of physics noise. */
+export const COLLIDE_RADIUS = 9;
+
 /** d3-force simulation over a graph. Runs continuously at a slow alpha-decay
  *  so the layout stays gently "alive" rather than settling once and going
- *  static (the Obsidian/Neo4j feel this view is built to match). */
+ *  static (the Obsidian/Neo4j feel this view is built to match). Force
+ *  stack/tuning borrowed from a known-good graph-topology implementation:
+ *  charge.distanceMax bounds repulsion range so far-apart nodes don't pull
+ *  on each other (perf + stability at vault scale); collide keeps circles
+ *  from overlapping; velocityDecay (friction) and alphaDecay (cooling rate)
+ *  are the two knobs that control overall "settle" feel. */
 export function createSimulation(nodes: GraphNode[], edges: GraphEdge[]): Simulation<SimNode, SimLink> {
   const simNodes: SimNode[] = nodes.map((n) => ({ id: n.id, kind: n.kind, title: n.title }));
   const simLinks: SimLink[] = edges.map((e) => ({ source: e.from, target: e.to, relation: e.relation }));
 
   return forceSimulation(simNodes)
-    .force("charge", forceManyBody().strength(-120))
+    .force("charge", forceManyBody().strength(-64).distanceMax(310))
     .force(
       "link",
       forceLink<SimNode, SimLink>(simLinks)
         .id((d) => d.id)
-        .distance(80),
+        .distance(82)
+        .strength(0.38),
     )
     .force("center", forceCenter(0, 0))
-    .alphaDecay(0.01)
+    .force("collide", forceCollide<SimNode>(COLLIDE_RADIUS))
+    .alphaDecay(0.02)
+    .velocityDecay(0.42)
     .alphaMin(0.001);
 }

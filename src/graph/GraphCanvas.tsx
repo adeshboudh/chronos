@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { GraphNode, GraphEdge } from "../bindings";
 import { createSimulation, type SimNode } from "./forceSim";
-import { screenToGraph, hitTestNode, neighborSet, fadeOpacity, kindMatches } from "./canvasMath";
+import { screenToGraph, hitTestNode, neighborSet, fadeOpacity, kindMatches, type Vec2 } from "./canvasMath";
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 4;
@@ -39,11 +39,13 @@ export function GraphCanvas({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const simRef = useRef<ReturnType<typeof createSimulation> | null>(null);
   const nodeMapRef = useRef<Map<string, SimNode>>(new Map());
   const sizeRef = useRef({ width: 0, height: 0 });
   const zoomRef = useRef(1);
   const panRef = useRef<Pan>({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number; moved: boolean } | null>(null);
+  const dragNodeRef = useRef<{ id: string; startX: number; startY: number; moved: boolean } | null>(null);
   const panToRef = useRef<{ x0: number; y0: number; x1: number; y1: number; frame: number } | null>(null);
   const rafRef = useRef(0);
 
@@ -51,9 +53,11 @@ export function GraphCanvas({
   // running on its own internal timer for the "gently alive" feel.
   useEffect(() => {
     const sim = createSimulation(nodes, edges);
+    simRef.current = sim;
     nodeMapRef.current = new Map(sim.nodes().map((n) => [n.id, n]));
     return () => {
       sim.stop();
+      simRef.current = null;
     };
   }, [nodes, edges]);
 
@@ -182,12 +186,56 @@ export function GraphCanvas({
     );
   }
 
+  // Screen (CSS px, canvas-relative) → graph-space point, given the current pan/zoom.
+  function eventToGraphPoint(e: { clientX: number; clientY: number }): Vec2 | null {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const { width, height } = sizeRef.current;
+    return screenToGraph(e.clientX - rect.left, e.clientY - rect.top, width, height, zoomRef.current, panRef.current);
+  }
+
+  function hitNodeAt(pt: Vec2): string | null {
+    const candidates = Array.from(nodeMapRef.current.values()).filter(
+      (n): n is SimNode & { x: number; y: number } => n.x != null && n.y != null,
+    );
+    return hitTestNode(pt, candidates);
+  }
+
   function onPointerDown(e: React.PointerEvent) {
+    if (!compact) {
+      const pt = eventToGraphPoint(e);
+      const hit = pt && hitNodeAt(pt);
+      if (hit) {
+        // Don't pin yet — a plain click (no movement) should still select.
+        // Pinning/reheating only kicks in once onPointerMove sees real drag.
+        dragNodeRef.current = { id: hit, startX: e.clientX, startY: e.clientY, moved: false };
+        (e.target as Element).setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     dragRef.current = { startX: e.clientX, startY: e.clientY, panX: panRef.current.x, panY: panRef.current.y, moved: false };
     (e.target as Element).setPointerCapture?.(e.pointerId);
   }
 
   function onPointerMove(e: React.PointerEvent) {
+    const nd = dragNodeRef.current;
+    if (nd) {
+      const dxPx = e.clientX - nd.startX;
+      const dyPx = e.clientY - nd.startY;
+      if (!nd.moved) {
+        if (Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
+        nd.moved = true;
+        simRef.current?.alphaTarget(0.3).restart();
+      }
+      const pt = eventToGraphPoint(e);
+      const node = nodeMapRef.current.get(nd.id);
+      if (pt && node) {
+        node.fx = pt.x;
+        node.fy = pt.y;
+      }
+      return;
+    }
     const d = dragRef.current;
     if (!d) return;
     const dxPx = e.clientX - d.startX;
@@ -199,20 +247,36 @@ export function GraphCanvas({
     panRef.current = { x: d.panX - dxPx * upp, y: d.panY - dyPx * upp };
   }
 
+  function releasePinnedNode(id: string) {
+    const node = nodeMapRef.current.get(id);
+    if (node) {
+      node.fx = undefined;
+      node.fy = undefined;
+    }
+    simRef.current?.alphaTarget(0);
+  }
+
   function onPointerUp(e: React.PointerEvent) {
+    const nd = dragNodeRef.current;
+    if (nd) {
+      dragNodeRef.current = null;
+      if (nd.moved) releasePinnedNode(nd.id);
+      else onSelect(nd.id); // released without dragging — a click, select it
+      return;
+    }
     const d = dragRef.current;
     dragRef.current = null;
     if (!d || d.moved) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const { width, height } = sizeRef.current;
-    const pt = screenToGraph(e.clientX - rect.left, e.clientY - rect.top, width, height, zoomRef.current, panRef.current);
-    const candidates = Array.from(nodeMapRef.current.values()).filter(
-      (n): n is SimNode & { x: number; y: number } => n.x != null && n.y != null,
-    );
-    const hit = hitTestNode(pt, candidates);
+    const pt = eventToGraphPoint(e);
+    const hit = pt && hitNodeAt(pt);
     if (hit) onSelect(hit);
+  }
+
+  function onPointerLeave() {
+    dragRef.current = null;
+    const nd = dragNodeRef.current;
+    dragNodeRef.current = null;
+    if (nd?.moved) releasePinnedNode(nd.id);
   }
 
   return (
@@ -223,7 +287,7 @@ export function GraphCanvas({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => (dragRef.current = null)}
+        onPointerLeave={onPointerLeave}
         style={{ display: "block", width: "100%", height: "100%", userSelect: "none", cursor: compact ? "default" : "grab" }}
       />
     </div>
