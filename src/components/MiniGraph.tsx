@@ -1,14 +1,11 @@
-import { useMemo } from "react";
 import { useUi } from "../stores/ui";
 import { useLocalGraph } from "../api/hooks";
-import { radialLayout } from "../graph/layout";
-import { GraphSvg } from "../graph/GraphSvg";
+import { GraphCanvas } from "../graph/GraphCanvas";
 
 export function MiniGraph({ nodeId }: { nodeId: string }) {
   const select = useUi((s) => s.select);
   const setView = useUi((s) => s.setView);
   const { data } = useLocalGraph(nodeId, 1);
-  const layout = useMemo(() => (data ? radialLayout(data) : null), [data]);
 
   return (
     <div style={{ marginTop: 16 }}>
@@ -25,8 +22,8 @@ export function MiniGraph({ nodeId }: { nodeId: string }) {
         </button>
       </div>
       <div style={{ height: 180, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface-2)" }}>
-        {layout && layout.nodes.length > 1 ? (
-          <GraphSvg layout={layout} focusId={nodeId} onSelect={select} compact />
+        {data && data.nodes.length > 1 ? (
+          <GraphCanvas nodes={data.nodes} edges={data.edges} focusId={nodeId} onSelect={select} compact />
         ) : (
           <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-3)", fontSize: 12, fontStyle: "italic" }}>
             No connections.
