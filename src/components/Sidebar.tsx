@@ -1,7 +1,7 @@
 import { useUi } from "../stores/ui";
 import { useListNodes } from "../api/hooks";
 import { NodeGlyph } from "./NodeGlyph";
-import { IconChevronsLeft, IconChevronsRight, IconTimeline, IconLibrary, IconVault } from "./icons";
+import { IconChevronsLeft, IconChevronsRight, IconTimeline, IconLibrary, IconVault, IconGraph } from "./icons";
 import type { EditingKind } from "../stores/ui";
 
 const KINDS: { kind: EditingKind; label: string }[] = [
@@ -114,6 +114,12 @@ export function Sidebar({ onSwitchVault }: { onSwitchVault: () => void }) {
             <IconLibrary size={13} />
           </span>
           {!collapsed && <span>Library</span>}
+        </div>
+        <div style={navRow(view === "graph")} onClick={() => setView("graph")} title="Graph">
+          <span style={{ width: 16, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <IconGraph size={13} />
+          </span>
+          {!collapsed && <span>Graph</span>}
         </div>
       </div>
 

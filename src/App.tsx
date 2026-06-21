@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Library } from "./views/Library";
 import { Timeline } from "./views/Timeline";
+import { GraphView } from "./views/GraphView";
 import { Detail } from "./views/Detail";
 import { VaultPicker } from "./views/VaultPicker";
 import { ProblemsPanel } from "./components/ProblemsPanel";
@@ -280,7 +281,9 @@ export default function App() {
 
           {/* Content — Detail floats as an overlay so it never squeezes the canvas */}
           <div style={{ flex: 1, position: "relative", minHeight: 0, minWidth: 0, background: "var(--bg)" }}>
-            {view === "timeline" ? <Timeline /> : <Library />}
+            {view === "timeline" && <Timeline />}
+            {view === "library" && <Library />}
+            {view === "graph" && <GraphView />}
             <Detail />
           </div>
         </main>
