@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GraphLayout, PositionedNode } from "./layout";
 import { NodeGlyph } from "../components/NodeGlyph";
 
 function relColor(relation: string): string {
   return `var(--c-${relation}, var(--accent))`;
 }
+
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 2.5;
+const ZOOM_STEP = 1.12;
+const DRAG_THRESHOLD = 3; // px — below this, a pointerdown/up is a click, not a pan
 
 export function GraphSvg({
   layout,
@@ -22,12 +27,71 @@ export function GraphSvg({
   const R = compact ? 5 : 7;
   const labelSize = compact ? 9 : 11;
 
+  // Pan/zoom (full view only — the compact mini-graph stays static, auto-fit).
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number; moved: boolean } | null>(null);
+
+  // Re-center on a new focus node — a fresh subject shouldn't inherit the
+  // previous one's pan/zoom.
+  useEffect(() => {
+    if (!compact) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [focusId, compact]);
+
+  const vbW = layout.width / zoom;
+  const vbH = layout.height / zoom;
+  const vbX = layout.minX + layout.width / 2 + pan.x - vbW / 2;
+  const vbY = layout.minY + layout.height / 2 + pan.y - vbH / 2;
+
+  function unitsPerPx() {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return 1;
+    return vbW / rect.width;
+  }
+
+  function onWheel(e: React.WheelEvent) {
+    if (compact) return;
+    e.preventDefault();
+    setZoom((z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, e.deltaY < 0 ? z * ZOOM_STEP : z / ZOOM_STEP)));
+  }
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (compact) return;
+    dragRef.current = { startX: e.clientX, startY: e.clientY, panX: pan.x, panY: pan.y, moved: false };
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+  }
+
+  function onPointerMove(e: React.PointerEvent) {
+    const d = dragRef.current;
+    if (!d) return;
+    const dxPx = e.clientX - d.startX;
+    const dyPx = e.clientY - d.startY;
+    if (!d.moved && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
+    d.moved = true;
+    const upp = unitsPerPx();
+    setPan({ x: d.panX - dxPx * upp, y: d.panY - dyPx * upp });
+  }
+
+  function onPointerUp() {
+    dragRef.current = null;
+  }
+
   return (
     <svg
+      ref={svgRef}
       width="100%"
       height="100%"
-      viewBox={`${layout.minX} ${layout.minY} ${layout.width} ${layout.height}`}
-      style={{ display: "block", userSelect: "none" }}
+      viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
+      onWheel={onWheel}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerUp}
+      style={{ display: "block", userSelect: "none", cursor: compact ? "default" : "grab" }}
     >
       {/* edges */}
       {layout.edges.map((e, i) => {
