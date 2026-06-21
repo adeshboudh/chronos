@@ -1,6 +1,6 @@
 use chronos_core::model::Kind;
 use chronos_core::Problem;
-use chronos_index::{ConnectedNode, Filters, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
+use chronos_index::{ConnectedNode, Filters, FullGraph, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
 use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
@@ -74,6 +74,11 @@ pub fn local_graph_impl(h: &VaultHandle, id: String, depth: u32) -> Result<Local
 pub fn top_connected_impl(h: &VaultHandle, limit: i64) -> Result<Vec<ConnectedNode>, ApiError> {
     let index = h.index.lock();
     Ok(index.top_connected(limit)?)
+}
+
+pub fn full_graph_impl(h: &VaultHandle) -> Result<FullGraph, ApiError> {
+    let index = h.index.lock();
+    Ok(index.full_graph()?)
 }
 
 // ── mutate inner fns ─────────────────────────────────────────────────────────
@@ -284,6 +289,13 @@ pub fn local_graph(
 pub fn top_connected(state: State<'_, AppState>, limit: i64) -> Result<Vec<ConnectedNode>, ApiError> {
     let h = state.current_vault()?;
     top_connected_impl(&h, limit)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn full_graph(state: State<'_, AppState>) -> Result<FullGraph, ApiError> {
+    let h = state.current_vault()?;
+    full_graph_impl(&h)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -556,5 +568,16 @@ mod tests {
         let top = top_connected_impl(&h, 10).unwrap();
         assert_eq!(top[0].id, "openai");
         assert_eq!(top[0].degree, 2);
+    }
+
+    #[test]
+    fn full_graph_returns_all_nodes_and_edges() {
+        let (_d, h) = make_handle(&[
+            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
+            ("events/launch.md", "---\nkind: event\ntitle: Launch\ndate: 2022-11-30\nlinks:\n  - to: openai\n    relation: involves\n---\n"),
+        ]);
+        let g = full_graph_impl(&h).unwrap();
+        assert_eq!(g.nodes.len(), 2);
+        assert_eq!(g.edges.len(), 1);
     }
 }

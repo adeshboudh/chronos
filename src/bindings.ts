@@ -72,6 +72,14 @@ async topConnected(limit: number) : Promise<Result<ConnectedNode[], ApiError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async fullGraph() : Promise<Result<FullGraph, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("full_graph") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async upsertNode(draft: Draft, dryRun: boolean) : Promise<Result<NodeDetail, ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("upsert_node", { draft, dryRun }) };
@@ -152,6 +160,13 @@ export type EventDate = { Point: string } | { Range: { start: string; end: strin
  * persisted by a Lens (SD-6.3).
  */
 export type Filters = { tags?: string[]; entities?: string[]; concepts?: string[] }
+/**
+ * Result of a full_graph query: every node and edge in the vault. No
+ * traversal, no cap — backs the Graph tab's all-nodes force-directed view
+ * (vision §13, amended v0.4). `GraphNode.depth` is always 0 here (unused;
+ * the field exists only because GraphNode is shared with `local_graph`).
+ */
+export type FullGraph = { nodes: GraphNode[]; edges: GraphEdge[] }
 /**
  * One edge in a local graph: source, target, relation, and optional metadata.
  */

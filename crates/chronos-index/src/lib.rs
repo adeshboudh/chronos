@@ -6,7 +6,7 @@ pub mod queries;
 pub mod schema;
 
 pub use indexer::{FileRecord, IndexReport};
-pub use queries::{ConnectedNode, Filters, GraphEdge, GraphNode, LocalGraph, NodeRecord, NodeSummary, Page, ResolvedLink, TimelineSlice, TimelineWindow};
+pub use queries::{ConnectedNode, Filters, FullGraph, GraphEdge, GraphNode, LocalGraph, NodeRecord, NodeSummary, Page, ResolvedLink, TimelineSlice, TimelineWindow};
 pub use schema::{INDEX_SCHEMA_VERSION, Index, IndexError};
 
 #[cfg(test)]

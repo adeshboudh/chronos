@@ -150,6 +150,16 @@ pub struct LocalGraph {
     pub truncated: bool,
 }
 
+/// Result of a full_graph query: every node and edge in the vault. No
+/// traversal, no cap — backs the Graph tab's all-nodes force-directed view
+/// (vision §13, amended v0.4). `GraphNode.depth` is always 0 here (unused;
+/// the field exists only because GraphNode is shared with `local_graph`).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct FullGraph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+}
+
 /// One row of the top_connected ranking: a node and its link degree
 /// (count of distinct link rows touching it, either direction).
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -542,6 +552,42 @@ impl Index {
         Ok(LocalGraph { focus: id.to_string(), nodes, edges, truncated })
     }
 
+    /// Every node and edge in the vault — no traversal, no cap. Backs the
+    /// Graph tab's all-nodes force-directed view (vision §13, amended).
+    /// Dangling edges (an endpoint missing from `nodes`) are dropped, same
+    /// rule as `local_graph`.
+    pub fn full_graph(&self) -> Result<FullGraph, IndexError> {
+        let mut node_stmt = self.conn.prepare("SELECT id, kind, title FROM nodes")?;
+        let nodes: Vec<GraphNode> = node_stmt
+            .query_map([], |r| {
+                Ok(GraphNode { id: r.get(0)?, kind: r.get(1)?, title: r.get(2)?, depth: 0 })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let nodeset: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+
+        let mut edge_stmt = self
+            .conn
+            .prepare("SELECT from_id, to_id, relation, role, confidence, note FROM links")?;
+        let edges: Vec<GraphEdge> = edge_stmt
+            .query_map([], |r| {
+                Ok(GraphEdge {
+                    from: r.get(0)?,
+                    to: r.get(1)?,
+                    relation: r.get(2)?,
+                    role: r.get(3)?,
+                    confidence: r.get(4)?,
+                    note: r.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|e| nodeset.contains(e.from.as_str()) && nodeset.contains(e.to.as_str()))
+            .collect();
+
+        Ok(FullGraph { nodes, edges })
+    }
+
     /// Most-linked nodes, by distinct link-row count touching each id (either
     /// direction). Used as a cheap "where do I start" entry point — a sorted
     /// list, not a graph layout, so it carries no perf-budget or
@@ -890,6 +936,41 @@ mod tests {
         let g2 = index.local_graph("openai", 2).unwrap();
         assert!(g2.nodes.len() >= g1.nodes.len());
         assert_eq!(g2.nodes.iter().find(|n| n.id == "openai").unwrap().depth, 0);
+    }
+
+    #[test]
+    fn full_graph_returns_every_node_and_edge() {
+        let (_d, index) = built_index();
+        let g = index.full_graph().unwrap();
+        assert_eq!(g.nodes.len(), 5);
+        // launch->openai and funding->openai are the only links (both involves)
+        assert_eq!(g.edges.len(), 2);
+        let ids: std::collections::HashSet<_> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert!(ids.contains("scaling"), "isolated node must still appear");
+    }
+
+    #[test]
+    fn full_graph_drops_dangling_edges() {
+        let files: &[(&str, &str)] = &[(
+            "events/a.md",
+            "---\nkind: event\ntitle: A\ndate: 1960\nlinks:\n  - to: ghost\n    relation: causes\n---\n",
+        )];
+        let (_dir, vault) = crate::testutil::vault_with(files);
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+        let g = index.full_graph().unwrap();
+        assert_eq!(g.nodes.len(), 1);
+        assert!(g.edges.is_empty(), "dangling-target edge must be dropped");
+    }
+
+    #[test]
+    fn full_graph_empty_vault_returns_empty() {
+        let (_dir, vault) = crate::testutil::vault_with(&[]);
+        let mut index = Index::open_in_memory().unwrap();
+        index.full_build(&vault).unwrap();
+        let g = index.full_graph().unwrap();
+        assert!(g.nodes.is_empty());
+        assert!(g.edges.is_empty());
     }
 
     #[test]
