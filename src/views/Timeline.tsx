@@ -476,8 +476,11 @@ export function Timeline() {
         press.current = null;
         setDragging(true);
         drawAll(panOffsetPx);
-        return;
       }
+      // kind unresolved (e.g. data not loaded yet) → ignore the press entirely;
+      // do not fall through to a normal press, which would misattribute the
+      // subsequent drag as a pan (handle rects have draggable unset).
+      return;
     }
     press.current = { x: e.clientX, y: e.clientY, offset: panOffsetPx, hit };
     mode.current = "none";
@@ -562,7 +565,7 @@ export function Timeline() {
       const sy = rect ? e.clientY - rect.top : e.clientY;
       const target = rect ? hitTest(hitsRef.current, sx, sy, panOffsetPx) : null;
       // drop on empty / self / a handle-only hit → cancel
-      if (target && target.draggable && target.id !== c.fromId) {
+      if (target && target.draggable && !target.handle && target.id !== c.fromId) {
         const bKind = kindOf(target.id);
         if (bKind) {
           setPopup({ x: sx, y: sy, aKind: c.fromKind, aId: c.fromId, bKind, bId: target.id, error: null });
