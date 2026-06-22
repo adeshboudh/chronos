@@ -472,6 +472,17 @@ impl Node {
         }
     }
 
+    /// Mutable access to this node's outbound links (drag-to-connect write path).
+    pub fn links_mut(&mut self) -> &mut Vec<Link> {
+        match self {
+            Node::Event(n) => &mut n.links,
+            Node::Document(n) => &mut n.links,
+            Node::Entity(n) => &mut n.links,
+            Node::Concept(n) => &mut n.links,
+            Node::Claim(n) => &mut n.links,
+        }
+    }
+
     pub fn body(&self) -> &str {
         match self {
             Node::Event(n) => &n.body,
@@ -1069,6 +1080,32 @@ mod tests {
             extra: Default::default(),
         });
         assert_eq!(d.slug_source(), "Rome fell due to overextension");
+    }
+
+    #[test]
+    fn node_links_mut_allows_push() {
+        let mut node = Node::Event(Event {
+            id: "a".into(),
+            title: "A".into(),
+            date: crate::model::EventDate::Point(Edtf::parse("1960").unwrap()),
+            tags: vec![],
+            concepts: vec![],
+            links: vec![],
+            body: String::new(),
+            color: None,
+            extra: Default::default(),
+        });
+        node.links_mut().push(Link {
+            to: "b".into(),
+            relation: Relation::Causes,
+            role: None,
+            confidence: None,
+            note: None,
+            sources: vec![],
+            extra: Default::default(),
+        });
+        assert_eq!(node.links().len(), 1);
+        assert_eq!(node.links()[0].to, "b");
     }
 
     #[test]

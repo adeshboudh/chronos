@@ -389,6 +389,92 @@ pub fn attach_file_impl(
     Ok(detail)
 }
 
+/// Append a typed link from `from_id` to `to_id` and persist it (timeline
+/// drag-to-connect). Server-side and lossless — reads the from-side Node from
+/// its file, pushes the Link, writes it back, reindexes. The caller (frontend)
+/// is responsible for orienting the edge to the canonical direction before
+/// calling, so `from_id` is always the relation's from-side.
+///
+/// An exact duplicate (same to_id + relation already present) is a no-op.
+/// File-local validation errors (relation invalid for the from-kind) block the
+/// write; the cross-file inverse-edge case is an index-time Problems warning,
+/// consistent with the rest of the app.
+pub fn add_link_impl(
+    h: &VaultHandle,
+    from_id: String,
+    to_id: String,
+    relation: String,
+    confidence: Option<String>,
+    emit: Option<&tauri::AppHandle>,
+) -> Result<NodeDetail, ApiError> {
+    use chronos_core::model::{Confidence, Link, Relation};
+    tracing::info!(from = from_id, to = to_id, relation, "add_link");
+
+    let rel = Relation::from_str(&relation)
+        .ok_or_else(|| ApiError::Io { message: format!("unknown relation '{relation}'") })?;
+    // Confidence has no from_str (only as_str), so map the wire names inline.
+    let conf = match confidence.as_deref() {
+        None | Some("") => None,
+        Some("established") => Some(Confidence::Established),
+        Some("likely") => Some(Confidence::Likely),
+        Some("disputed") => Some(Confidence::Disputed),
+        Some("speculative") => Some(Confidence::Speculative),
+        Some(c) => return Err(ApiError::Io { message: format!("unknown confidence '{c}'") }),
+    };
+
+    {
+        let vault = h.vault.lock();
+        let entries = vault.scan()?;
+        let entry = entries
+            .iter()
+            .find(|e| e.id == from_id)
+            .ok_or_else(|| ApiError::NotFound { id: from_id.clone() })?;
+        let mut node = vault.read_node(entry)?.node.ok_or_else(|| ApiError::Io {
+            message: format!("cannot link from unparseable file {}", entry.rel_path),
+        })?;
+
+        // exact-duplicate no-op
+        let dup = node.links().iter().any(|l| l.to == to_id && l.relation == rel);
+        if !dup {
+            node.links_mut().push(Link {
+                to: to_id.clone(),
+                relation: rel,
+                role: None,
+                confidence: conf,
+                note: None,
+                sources: vec![],
+                extra: Default::default(),
+            });
+
+            // file-local validation (relation valid for from-kind, etc.)
+            let file_path = format!("{}/{}.md", node.kind().dir(), from_id);
+            let problems = chronos_core::validate::validate_node(&node, &file_path);
+            if problems.iter().any(|p| p.severity == chronos_core::Severity::Error) {
+                return Err(ApiError::Validation { problems });
+            }
+            vault.write_node(&node)?;
+        }
+    }
+    {
+        let vault = h.vault.lock();
+        let mut index = h.index.lock();
+        index.incremental(&vault)?;
+    }
+
+    let detail = {
+        let vault = h.vault.lock();
+        let index = h.index.lock();
+        assemble(&vault, &index, &from_id)?.ok_or_else(|| ApiError::NotFound { id: from_id.clone() })?
+    };
+
+    tracing::info!(from = from_id, "add_link ok");
+    if let Some(app) = emit {
+        crate::events::emit_changed(app, vec![from_id], vec![]);
+        crate::events::emit_problems(app, h);
+    }
+    Ok(detail)
+}
+
 // ── tauri commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -560,6 +646,20 @@ pub fn search(
 #[specta::specta]
 pub fn relations_for_pair(from: String, to: String) -> Vec<String> {
     relations_for_pair_impl(&from, &to)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn add_link(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    from_id: String,
+    to_id: String,
+    relation: String,
+    confidence: Option<String>,
+) -> Result<NodeDetail, ApiError> {
+    let h = state.current_vault()?;
+    add_link_impl(&h, from_id, to_id, relation, confidence, Some(&app))
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -993,6 +1093,34 @@ mod tests {
         let g = full_graph_impl(&h).unwrap();
         assert_eq!(g.nodes.len(), 2);
         assert_eq!(g.edges.len(), 1);
+    }
+
+    #[test]
+    fn add_link_writes_edge_and_is_idempotent() {
+        let (_dir, h) = make_handle(&[
+            ("events/a.md", "---\nkind: event\ntitle: A\ndate: \"1960\"\n---\n"),
+            ("events/b.md", "---\nkind: event\ntitle: B\ndate: \"1961\"\n---\n"),
+        ]);
+
+        let detail = add_link_impl(&h, "a".into(), "b".into(), "causes".into(), Some("likely".into()), None).unwrap();
+        let edge = detail.outbound.iter().find(|l| l.other_id == "b").expect("edge written");
+        assert_eq!(edge.relation, "causes");
+        assert_eq!(edge.confidence.as_deref(), Some("likely"));
+
+        // idempotent: adding the same edge again does not duplicate it
+        let detail2 = add_link_impl(&h, "a".into(), "b".into(), "causes".into(), Some("likely".into()), None).unwrap();
+        assert_eq!(detail2.outbound.iter().filter(|l| l.other_id == "b" && l.relation == "causes").count(), 1);
+    }
+
+    #[test]
+    fn add_link_blocks_relation_invalid_for_from_kind() {
+        let (_dir, h) = make_handle(&[
+            ("entities/x.md", "---\nkind: entity\nname: X\ntype: org\n---\n"),
+            ("events/e.md", "---\nkind: event\ntitle: E\ndate: \"1970\"\n---\n"),
+        ]);
+        // `involves` is Event→Entity; from an entity it is invalid file-locally.
+        let err = add_link_impl(&h, "x".into(), "e".into(), "involves".into(), None, None).unwrap_err();
+        assert!(matches!(err, ApiError::Validation { .. }));
     }
 
     #[test]

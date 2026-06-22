@@ -123,6 +123,14 @@ async search(query: string, kinds: string[] | null, limit: number | null) : Prom
 async relationsForPair(from: string, to: string) : Promise<string[]> {
     return await TAURI_INVOKE("relations_for_pair", { from, to });
 },
+async addLink(fromId: string, toId: string, relation: string, confidence: string | null) : Promise<Result<NodeDetail, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_link", { fromId, toId, relation, confidence }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async lensList() : Promise<Result<Lens[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("lens_list") };
