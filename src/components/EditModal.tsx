@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from "react";
 import { useUi } from "../stores/ui";
-import { useUpsert, useListNodes, useNode } from "../api/hooks";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { useUpsert, useListNodes, useNode, useAttachFile } from "../api/hooks";
 import { NodeGlyph } from "./NodeGlyph";
 import { DatePicker } from "./DatePicker";
-import type { Draft, EntityType, ClaimStatus, Relation } from "../bindings";
+import type { Draft, EntityType, ClaimStatus, Relation, Confidence } from "../bindings";
 
 const KINDS = ["event", "document", "entity", "concept", "claim"] as const;
 type Kind = (typeof KINDS)[number];
@@ -18,6 +19,30 @@ const KIND_LABELS: Record<Kind, string> = {
 
 const ENTITY_TYPES: EntityType[] = ["person", "org", "place", "product", "party", "institution"];
 const CLAIM_STATUSES: ClaimStatus[] = ["open", "supported", "contested", "refuted"];
+
+// Mirrors Relation::allowed_from (model.rs) — the from-side projection of the
+// canonical-direction rule (SD-5.4/5.6). Keeps the picker from offering a
+// relation this node's kind can never originate.
+const RELATION_FROM: Record<Relation, Kind[]> = {
+  causes: ["event"],
+  part_of: ["event"],
+  involves: ["event"],
+  influences: ["event", "concept"],
+  supports: ["document"],
+  contradicts: ["document"],
+  mentions: ["document"],
+  responds_to: ["event", "document"],
+  concerns: ["claim"],
+  related_to: KINDS as unknown as Kind[],
+};
+
+const CONFIDENCES: Confidence[] = ["established", "likely", "disputed", "speculative"];
+const CONF_COLORS: Record<Confidence, string> = {
+  established: "var(--c-supports)",
+  likely: "var(--c-involves)",
+  disputed: "var(--c-causes)",
+  speculative: "var(--ink-3)",
+};
 
 const ALL_RELATIONS: { rel: Relation; label: string }[] = [
   { rel: "causes",      label: "causes" },
@@ -62,6 +87,9 @@ export function EditModal() {
   const [dateStart, setDateStart] = useState("");
   const [dateEnd, setDateEnd] = useState("");
   const [url, setUrl] = useState("");
+  const [filePath, setFilePath] = useState("");
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const attachFile = useAttachFile();
   const [entityType, setEntityType] = useState<EntityType>((editing?.entityType as EntityType) ?? "person");
   const [claimStatus, setClaimStatus] = useState<ClaimStatus>("open");
   const [tags, setTags] = useState("");
@@ -73,12 +101,25 @@ export function EditModal() {
   const [conceptDate, setConceptDate] = useState("");
   const [conceptEndDate, setConceptEndDate] = useState("");
   const [claimDate, setClaimDate] = useState("");
-  const [links, setLinks] = useState<Array<{ to: string; relation: Relation; role: string }>>([]);
+  const [links, setLinks] = useState<
+    Array<{ to: string; relation: Relation; role: string; confidence: Confidence | null; note: string; sources: string[] }>
+  >([]);
   const [linkRelation, setLinkRelation] = useState<Relation>("causes");
   const [linkQuery, setLinkQuery] = useState("");
   const [linkKindFilter, setLinkKindFilter] = useState<string | null>(null);
+  const [openMetaIdx, setOpenMetaIdx] = useState<number | null>(null);
+  const [sourceQuery, setSourceQuery] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [color, setColor] = useState<string | null>(null);
+
+  // Keep the relation picker's default selection valid for the current kind
+  // (e.g. switching from event to document shouldn't leave "causes" selected).
+  useEffect(() => {
+    if (!RELATION_FROM[linkRelation].includes(kind)) {
+      const fallback = ALL_RELATIONS.find(({ rel }) => RELATION_FROM[rel].includes(kind));
+      if (fallback) setLinkRelation(fallback.rel);
+    }
+  }, [kind, linkRelation]);
 
   const hydrated = useRef(false);
   const { data: existingNode } = useNode(editing?.editingId ?? null);
@@ -111,6 +152,7 @@ export function EditModal() {
     if (existingNode.kind === "document") {
       setUrl((fm.url as string) ?? "");
       setDateRaw((fm.published_raw as string) ?? "");
+      setFilePath((fm.file_path as string) ?? "");
     }
     if (existingNode.kind === "entity") {
       setEntityType((fm.type as EntityType) ?? "person");
@@ -133,6 +175,9 @@ export function EditModal() {
         to: l.other_id,
         relation: l.relation as Relation,
         role: l.role ?? "",
+        confidence: (l.confidence as Confidence | null) ?? null,
+        note: l.note ?? "",
+        sources: l.sources,
       }))
     );
   }, [existingNode]);
@@ -179,7 +224,9 @@ export function EditModal() {
       to: l.to,
       relation: l.relation,
       role: l.relation === "involves" && l.role.trim() ? l.role.trim() : null,
-      sources: [],
+      confidence: l.relation === "involves" ? null : l.confidence,
+      note: l.relation === "involves" ? null : (l.note.trim() || null),
+      sources: l.relation === "involves" ? [] : l.sources,
     }));
 
     let draft: Draft;
@@ -203,6 +250,7 @@ export function EditModal() {
         id: editing?.editingId ?? null,
         title,
         url: url || null,
+        file_path: filePath.trim() || null,
         published_date: dateRaw.trim() || null,
         tags: tagArr,
         links: wireLinks,
@@ -496,7 +544,7 @@ export function EditModal() {
                     {entitySuggestions.map((n) => (
                       <div
                         key={n.id}
-                        onClick={() => { setLinks((prev) => [...prev, { to: n.id, relation: "involves", role: "" }]); setEntityQuery(""); }}
+                        onClick={() => { setLinks((prev) => [...prev, { to: n.id, relation: "involves", role: "", confidence: null, note: "", sources: [] }]); setEntityQuery(""); }}
                         style={{
                           display: "flex", alignItems: "center", gap: 8, padding: "8px 11px",
                           cursor: "pointer", fontSize: 13, color: "var(--ink)",
@@ -536,6 +584,63 @@ export function EditModal() {
                 placeholder="https://…"
                 style={inputStyle}
               />
+            </div>
+          )}
+
+          {/* Attached file — document only */}
+          {kind === "document" && (
+            <div>
+              <label style={labelStyle}>
+                Attached file{" "}
+                <span style={{ textTransform: "none", letterSpacing: 0, color: "var(--ink-3)", fontWeight: 400 }}>
+                  · vault-relative path under assets/
+                </span>
+              </label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  value={filePath}
+                  onChange={(e) => setFilePath(e.target.value)}
+                  placeholder="assets/example.pdf"
+                  style={{ ...inputStyle, flex: 1 }}
+                />
+                <button
+                  type="button"
+                  disabled={!editing?.editingId || attachFile.isPending}
+                  title={!editing?.editingId ? "Save the document first, then attach a file" : undefined}
+                  onClick={async () => {
+                    setAttachError(null);
+                    const selected = await openFileDialog({ directory: false, multiple: false, title: "Choose a file to attach" });
+                    if (!selected) return;
+                    const src = typeof selected === "string" ? selected : (selected as string[])[0];
+                    attachFile.mutate(
+                      { nodeId: editing!.editingId!, srcPath: src },
+                      {
+                        onSuccess: (detail) => {
+                          const rel = (detail.frontmatter as Record<string, unknown>).file_path as string | undefined;
+                          if (rel) setFilePath(rel);
+                        },
+                        onError: (err) => {
+                          const msg = typeof err === "object" && err !== null && "message" in err
+                            ? String((err as { message: string }).message)
+                            : "Attach failed.";
+                          setAttachError(msg);
+                        },
+                      },
+                    );
+                  }}
+                  style={{
+                    flexShrink: 0, height: 40, padding: "0 16px", borderRadius: 9,
+                    border: "1px solid var(--line)", background: "var(--surface)", color: "var(--ink)",
+                    fontWeight: 600, fontSize: 13, cursor: !editing?.editingId ? "not-allowed" : "pointer",
+                    opacity: !editing?.editingId ? 0.5 : 1, fontFamily: "inherit",
+                  }}
+                >
+                  {attachFile.isPending ? "Attaching…" : "Attach…"}
+                </button>
+              </div>
+              {attachError && (
+                <div style={{ fontSize: 11, color: "var(--c-claim)", marginTop: 6 }}>{attachError}</div>
+              )}
             </div>
           )}
 
@@ -763,46 +868,180 @@ export function EditModal() {
               <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 12 }}>
                 {links.map((l, i) => {
                   const target = (listData?.items ?? []).find((n) => n.id === l.to);
+                  const metaOpen = openMetaIdx === i;
+                  const hasMeta = !!l.confidence || l.note.trim() || l.sources.length > 0;
+                  const sourceSuggestions = sourceQuery.trim() && metaOpen
+                    ? (listData?.items ?? [])
+                        .filter((n) => n.kind === "document" && !l.sources.includes(n.id))
+                        .filter((n) =>
+                          n.title.toLowerCase().includes(sourceQuery.toLowerCase()) ||
+                          n.id.toLowerCase().includes(sourceQuery.toLowerCase()))
+                        .slice(0, 6)
+                    : [];
                   return (
                     <div key={i} style={{
-                      display: "flex", alignItems: "center", gap: 8,
                       background: "var(--surface-2)", border: "1px solid var(--line)",
-                      borderRadius: 8, padding: "6px 10px",
+                      borderRadius: 8, overflow: "hidden",
                     }}>
-                      <span style={{
-                        fontFamily: "'JetBrains Mono', monospace", fontSize: 10,
-                        fontWeight: 700, color: "var(--accent)", flexShrink: 0,
-                      }}>
-                        {l.relation.replace("_", " ")}
-                      </span>
-                      <span style={{ fontSize: 11, color: "var(--ink-3)", flexShrink: 0 }}>→</span>
-                      {target && <NodeGlyph kind={target.kind} size={8} />}
-                      <span style={{ flex: 1, fontSize: 13, fontWeight: 500 }}>
-                        {target?.title ?? l.to}
-                      </span>
-                      <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--ink-3)" }}>
-                        {l.to}
-                      </span>
-                      {l.relation === "involves" && (
-                        <input
-                          value={l.role}
-                          onChange={(e) => {
-                            const role = e.target.value;
-                            setLinks((prev) => prev.map((p, j) => (j === i ? { ...p, role } : p)));
-                          }}
-                          placeholder="role…"
-                          style={{
-                            width: 110, height: 22, padding: "0 7px", flexShrink: 0,
-                            border: "1px solid var(--line)", borderRadius: 5,
-                            background: "var(--surface)", color: "var(--ink)",
-                            fontSize: 11, fontFamily: "inherit", outline: "none",
-                          }}
-                        />
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px" }}>
+                        <span style={{
+                          fontFamily: "'JetBrains Mono', monospace", fontSize: 10,
+                          fontWeight: 700, color: "var(--accent)", flexShrink: 0,
+                        }}>
+                          {l.relation.replace("_", " ")}
+                        </span>
+                        <span style={{ fontSize: 11, color: "var(--ink-3)", flexShrink: 0 }}>→</span>
+                        {target && <NodeGlyph kind={target.kind} size={8} />}
+                        <span style={{ flex: 1, fontSize: 13, fontWeight: 500 }}>
+                          {target?.title ?? l.to}
+                        </span>
+                        <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--ink-3)" }}>
+                          {l.to}
+                        </span>
+                        {l.relation === "involves" && (
+                          <input
+                            value={l.role}
+                            onChange={(e) => {
+                              const role = e.target.value;
+                              setLinks((prev) => prev.map((p, j) => (j === i ? { ...p, role } : p)));
+                            }}
+                            placeholder="role…"
+                            style={{
+                              width: 110, height: 22, padding: "0 7px", flexShrink: 0,
+                              border: "1px solid var(--line)", borderRadius: 5,
+                              background: "var(--surface)", color: "var(--ink)",
+                              fontSize: 11, fontFamily: "inherit", outline: "none",
+                            }}
+                          />
+                        )}
+                        {l.relation !== "involves" && (
+                          <button
+                            onClick={() => { setOpenMetaIdx(metaOpen ? null : i); setSourceQuery(""); }}
+                            title="Confidence, note, sources"
+                            style={{
+                              flexShrink: 0, height: 22, padding: "0 8px", borderRadius: 5,
+                              border: `1px solid ${hasMeta ? "var(--accent)" : "var(--line)"}`,
+                              background: hasMeta ? "color-mix(in srgb, var(--accent) 10%, transparent)" : "transparent",
+                              color: hasMeta ? "var(--accent)" : "var(--ink-3)",
+                              fontSize: 10, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                            }}
+                          >
+                            {metaOpen ? "▴" : "▾"} meta
+                          </button>
+                        )}
+                        <button
+                          onClick={() => { setLinks((prev) => prev.filter((_, j) => j !== i)); if (openMetaIdx === i) setOpenMetaIdx(null); }}
+                          style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: "pointer", fontSize: 13, padding: "0 2px" }}
+                        >✕</button>
+                      </div>
+
+                      {metaOpen && l.relation !== "involves" && (
+                        <div style={{
+                          padding: "10px 12px", borderTop: "1px solid var(--line)",
+                          display: "flex", flexDirection: "column", gap: 10,
+                        }}>
+                          <div>
+                            <div style={{ fontSize: 10, fontWeight: 600, color: "var(--ink-3)", marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.06em" }}>Confidence</div>
+                            <div style={{ display: "flex", gap: 4 }}>
+                              {CONFIDENCES.map((c) => {
+                                const active = l.confidence === c;
+                                return (
+                                  <button
+                                    key={c}
+                                    onClick={() => setLinks((prev) => prev.map((p, j) => (j === i ? { ...p, confidence: active ? null : c } : p)))}
+                                    style={{
+                                      height: 24, padding: "0 9px", borderRadius: 6, cursor: "pointer", fontFamily: "inherit",
+                                      fontSize: 11, fontWeight: active ? 700 : 500,
+                                      border: `1px solid ${active ? CONF_COLORS[c] : "var(--line)"}`,
+                                      background: active ? `${CONF_COLORS[c]}22` : "var(--surface)",
+                                      color: active ? CONF_COLORS[c] : "var(--ink-2)",
+                                    }}
+                                  >
+                                    {c}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 10, fontWeight: 600, color: "var(--ink-3)", marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.06em" }}>Note</div>
+                            <input
+                              value={l.note}
+                              onChange={(e) => {
+                                const note = e.target.value;
+                                setLinks((prev) => prev.map((p, j) => (j === i ? { ...p, note } : p)));
+                              }}
+                              placeholder="Margin note for this link…"
+                              style={{
+                                width: "100%", height: 30, padding: "0 9px", boxSizing: "border-box",
+                                border: "1px solid var(--line)", borderRadius: 6,
+                                background: "var(--surface)", color: "var(--ink)",
+                                fontSize: 12, fontFamily: "inherit", outline: "none",
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 10, fontWeight: 600, color: "var(--ink-3)", marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.06em" }}>Sources</div>
+                            {l.sources.length > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6 }}>
+                                {l.sources.map((sid) => {
+                                  const doc = (listData?.items ?? []).find((n) => n.id === sid);
+                                  return (
+                                    <span key={sid} style={{
+                                      display: "inline-flex", alignItems: "center", gap: 5, height: 22,
+                                      padding: "0 5px 0 8px", borderRadius: 6, fontSize: 11, fontWeight: 600,
+                                      background: "var(--c-document-bg)", border: "1px solid var(--c-document)", color: "var(--ink)",
+                                    }}>
+                                      {doc?.title ?? sid}
+                                      <button
+                                        onClick={() => setLinks((prev) => prev.map((p, j) => (j === i ? { ...p, sources: p.sources.filter((s) => s !== sid) } : p)))}
+                                        style={{ width: 14, height: 14, border: "none", borderRadius: 3, cursor: "pointer", background: "transparent", color: "var(--ink-3)", fontSize: 11, lineHeight: 1 }}
+                                      >✕</button>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            <div style={{ position: "relative" }}>
+                              <input
+                                value={sourceQuery}
+                                onChange={(e) => setSourceQuery(e.target.value)}
+                                placeholder="Search documents to cite…"
+                                style={{
+                                  width: "100%", height: 30, padding: "0 9px", boxSizing: "border-box",
+                                  border: "1px solid var(--line)", borderRadius: 6,
+                                  background: "var(--surface)", color: "var(--ink)",
+                                  fontSize: 12, fontFamily: "inherit", outline: "none",
+                                }}
+                              />
+                              {sourceSuggestions.length > 0 && (
+                                <div style={{
+                                  position: "absolute", top: 32, left: 0, right: 0, zIndex: 5,
+                                  background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 7,
+                                  boxShadow: "0 8px 24px var(--shadow)", overflow: "hidden",
+                                }}>
+                                  {sourceSuggestions.map((n) => (
+                                    <div
+                                      key={n.id}
+                                      onClick={() => {
+                                        setLinks((prev) => prev.map((p, j) => (j === i ? { ...p, sources: [...p.sources, n.id] } : p)));
+                                        setSourceQuery("");
+                                      }}
+                                      style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", cursor: "pointer", fontSize: 12, color: "var(--ink)" }}
+                                      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                                    >
+                                      <NodeGlyph kind="document" size={8} />
+                                      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.title}</span>
+                                      <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--ink-3)" }}>{n.id}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       )}
-                      <button
-                        onClick={() => setLinks((prev) => prev.filter((_, j) => j !== i))}
-                        style={{ background: "none", border: "none", color: "var(--ink-3)", cursor: "pointer", fontSize: 13, padding: "0 2px" }}
-                      >✕</button>
                     </div>
                   );
                 })}
@@ -813,7 +1052,7 @@ export function EditModal() {
             <div style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden" }}>
               {/* Relation row */}
               <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", display: "flex", flexWrap: "wrap", gap: 4 }}>
-                {ALL_RELATIONS.map(({ rel, label }) => (
+                {ALL_RELATIONS.filter(({ rel }) => RELATION_FROM[rel].includes(kind)).map(({ rel, label }) => (
                   <button key={rel} onClick={() => setLinkRelation(rel)} style={{
                     height: 24, padding: "0 9px", border: `1px solid ${linkRelation === rel ? "var(--accent)" : "var(--line)"}`,
                     borderRadius: 6, cursor: "pointer", fontFamily: "inherit", fontSize: 11, fontWeight: linkRelation === rel ? 700 : 500,
@@ -861,7 +1100,7 @@ export function EditModal() {
                   {suggestions.map((s) => (
                     <div
                       key={s.id}
-                      onClick={() => { setLinks((prev) => [...prev, { to: s.id, relation: linkRelation, role: "" }]); setLinkQuery(""); }}
+                      onClick={() => { setLinks((prev) => [...prev, { to: s.id, relation: linkRelation, role: "", confidence: null, note: "", sources: [] }]); setLinkQuery(""); }}
                       style={{ display: "flex", alignItems: "center", gap: 9, padding: "8px 12px", cursor: "pointer" }}
                       onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
                       onMouseLeave={(e) => (e.currentTarget.style.background = "")}

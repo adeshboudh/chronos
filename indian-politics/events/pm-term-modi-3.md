@@ -2,6 +2,7 @@
 kind: event
 title: Narendra Modi as Prime Minister (3rd term)
 start_date: 2024-06-09
+end_date: ''
 tags:
 - government
 - prime-minister

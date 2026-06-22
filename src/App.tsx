@@ -12,7 +12,7 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { Titlebar } from "./components/Titlebar";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
-import { useReindex, useTimelineExtent, useVaultInfo } from "./api/hooks";
+import { useDeleteLens, useLenses, useReindex, useSaveLens, useSearch, useTimelineExtent, useVaultInfo } from "./api/hooks";
 import { commands } from "./api/client";
 import { useUi } from "./stores/ui";
 import { NodeGlyph } from "./components/NodeGlyph";
@@ -40,6 +40,7 @@ const ENTITY_TYPES = [
 
 export default function App() {
   const view = useUi((s) => s.view);
+  const setView = useUi((s) => s.setView);
   const timelineMode = useUi((s) => s.timelineMode);
   const setTimelineMode = useUi((s) => s.setTimelineMode);
   const viewport = useUi((s) => s.viewport);
@@ -49,9 +50,33 @@ export default function App() {
   const toggleProblems = useUi((s) => s.toggleProblems);
   const search = useUi((s) => s.search);
   const setSearch = useUi((s) => s.setSearch);
+  const select = useUi((s) => s.select);
   const openCreate = useUi((s) => s.openCreate);
   const editing = useUi((s) => s.editing);
   const timelineWidth = useUi((s) => s.timelineWidth);
+
+  // `search` (ui.ts) also drives Library's instant client-side title filter —
+  // that stays untouched. This box additionally debounces into a vault-wide
+  // FTS dropdown (title/body/tags/aliases) so any view can jump straight to a node.
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(search), 150);
+    return () => clearTimeout(t);
+  }, [search]);
+  const { data: searchResults } = useSearch(debouncedQuery);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const showSearchResults = searchFocused && search.trim().length > 0;
+
+  useEffect(() => {
+    if (!showSearchResults) return;
+    const handler = (e: MouseEvent) => {
+      if (searchBoxRef.current?.contains(e.target as Node)) return;
+      setSearchFocused(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showSearchResults]);
 
   const qc = useQueryClient();
   const { data: vaultInfo, isLoading: vaultLoading } = useVaultInfo();
@@ -102,7 +127,30 @@ export default function App() {
   const kindPickerRef = useRef<HTMLDivElement>(null);
   const newBtnRef = useRef<HTMLButtonElement>(null);
 
+  // Lens switcher (SD-8.6) — saves/restores the active view. `filters` is
+  // always empty for now: there's no tag/entity/concept FilterBar yet to
+  // populate it from, so a Lens currently captures just the view.
+  const { data: lenses } = useLenses();
+  const saveLens = useSaveLens();
+  const deleteLens = useDeleteLens();
+  const [showLensPicker, setShowLensPicker] = useState(false);
+  const [savingLensName, setSavingLensName] = useState<string | null>(null);
+  const lensPickerRef = useRef<HTMLDivElement>(null);
+  const lensBtnRef = useRef<HTMLButtonElement>(null);
+
   const closeKindPicker = () => { setShowKindPicker(false); setPickerStep("kind"); };
+  const closeLensPicker = () => { setShowLensPicker(false); setSavingLensName(null); };
+
+  useEffect(() => {
+    if (!showLensPicker) return;
+    const handler = (e: MouseEvent) => {
+      if (lensPickerRef.current?.contains(e.target as Node)) return;
+      if (lensBtnRef.current?.contains(e.target as Node)) return;
+      closeLensPicker();
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showLensPicker]);
 
   useEffect(() => {
     if (!showKindPicker) return;
@@ -143,19 +191,59 @@ export default function App() {
             padding: "0 12px", borderBottom: "1px solid var(--line)", background: "var(--surface)",
           }}>
             {/* Search */}
-            <div style={{ flex: 1, maxWidth: 420, position: "relative", display: "flex", alignItems: "center" }}>
+            <div ref={searchBoxRef} style={{ flex: 1, maxWidth: 420, position: "relative", display: "flex", alignItems: "center" }}>
               <span style={{ position: "absolute", left: 9, display: "flex", color: "var(--ink-3)", pointerEvents: "none" }}>
                 <IconSearch size={12.5} />
               </span>
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onKeyDown={(e) => { if (e.key === "Escape") setSearchFocused(false); }}
                 placeholder="Search nodes…"
                 style={{
                   width: "100%", height: 28, padding: "0 10px 0 28px", border: "1px solid var(--line)",
                   borderRadius: 6, background: "var(--bg)", color: "var(--ink)", fontSize: 12.5, outline: "none", fontFamily: "inherit",
                 }}
               />
+              {showSearchResults && (
+                <div style={{
+                  position: "absolute", top: "calc(100% + 6px)", left: 0, right: 0, zIndex: 200,
+                  background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8,
+                  boxShadow: "0 12px 32px var(--shadow)", overflow: "hidden",
+                }}>
+                  {searchResults && searchResults.length > 0 ? (
+                    searchResults.map((hit) => (
+                      <div
+                        key={hit.id}
+                        onClick={() => { select(hit.id); setSearchFocused(false); }}
+                        style={{
+                          display: "flex", flexDirection: "column", gap: 2, padding: "8px 11px",
+                          cursor: "pointer", borderBottom: "1px solid var(--line)",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <NodeGlyph kind={hit.kind} size={9} />
+                          <span style={{ fontSize: 13, fontWeight: 500, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {hit.title}
+                          </span>
+                        </div>
+                        {hit.snippet && (
+                          <div style={{ fontSize: 11, color: "var(--ink-3)", paddingLeft: 17, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {hit.snippet}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <div style={{ padding: "10px 12px", fontSize: 12, color: "var(--ink-3)", fontStyle: "italic" }}>
+                      No matches.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div style={{ flex: 1 }} />
@@ -191,6 +279,106 @@ export default function App() {
                 </button>
               </div>
             )}
+
+            <div style={{ position: "relative" }}>
+              <button
+                ref={lensBtnRef}
+                onClick={() => setShowLensPicker((v) => !v)}
+                style={{ ...toolBtn, fontWeight: 600 }}
+                title="Saved lenses"
+              >
+                Lenses
+              </button>
+              {showLensPicker && (
+                <div ref={lensPickerRef} style={{
+                  position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 200,
+                  background: "var(--surface)", border: "1px solid var(--line)",
+                  borderRadius: 10, boxShadow: "0 8px 28px var(--shadow)",
+                  padding: 6, minWidth: 220,
+                }}>
+                  {(lenses ?? []).map((lens) => (
+                    <div key={lens.name} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <button
+                        onClick={() => { setView(lens.view as typeof view); closeLensPicker(); }}
+                        style={{
+                          flex: 1, display: "flex", alignItems: "center", gap: 8,
+                          padding: "7px 10px", border: "none", borderRadius: 7,
+                          background: "transparent", cursor: "pointer",
+                          color: "var(--ink)", fontSize: 13, fontWeight: 500,
+                          fontFamily: "inherit", textAlign: "left",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        {lens.name}
+                        <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--ink-3)" }}>{lens.view}</span>
+                      </button>
+                      <button
+                        onClick={() => deleteLens.mutate(lens.name)}
+                        title="Delete lens"
+                        style={{ width: 22, height: 22, border: "none", borderRadius: 5, background: "transparent", color: "var(--ink-3)", cursor: "pointer", fontSize: 12 }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  {(lenses ?? []).length === 0 && (
+                    <div style={{ padding: "7px 10px", fontSize: 12, color: "var(--ink-3)", fontStyle: "italic" }}>
+                      No saved lenses.
+                    </div>
+                  )}
+                  <div style={{ borderTop: "1px solid var(--line)", marginTop: 6, paddingTop: 6 }}>
+                    {savingLensName === null ? (
+                      <button
+                        onClick={() => setSavingLensName("")}
+                        style={{
+                          width: "100%", padding: "7px 10px", border: "none", borderRadius: 7,
+                          background: "transparent", cursor: "pointer", color: "var(--accent)",
+                          fontSize: 13, fontWeight: 600, fontFamily: "inherit", textAlign: "left",
+                        }}
+                      >
+                        + Save current as lens…
+                      </button>
+                    ) : (
+                      <div style={{ display: "flex", gap: 6, padding: "4px 6px" }}>
+                        <input
+                          autoFocus
+                          value={savingLensName}
+                          onChange={(e) => setSavingLensName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && savingLensName.trim()) {
+                              saveLens.mutate({ name: savingLensName.trim(), filters: { tags: [], entities: [], concepts: [] }, view });
+                              closeLensPicker();
+                            }
+                            if (e.key === "Escape") setSavingLensName(null);
+                          }}
+                          placeholder="Lens name…"
+                          style={{
+                            flex: 1, height: 28, padding: "0 8px", border: "1px solid var(--line)",
+                            borderRadius: 6, background: "var(--bg)", color: "var(--ink)", fontSize: 12.5, outline: "none", fontFamily: "inherit",
+                          }}
+                        />
+                        <button
+                          disabled={!savingLensName.trim()}
+                          onClick={() => {
+                            saveLens.mutate({ name: savingLensName.trim(), filters: { tags: [], entities: [], concepts: [] }, view });
+                            closeLensPicker();
+                          }}
+                          style={{
+                            height: 28, padding: "0 10px", border: "none", borderRadius: 6,
+                            background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600,
+                            fontSize: 12, cursor: savingLensName.trim() ? "pointer" : "not-allowed",
+                            opacity: savingLensName.trim() ? 1 : 0.5, fontFamily: "inherit",
+                          }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div style={{ position: "relative" }}>
               <button ref={newBtnRef} onClick={() => setShowKindPicker((v) => !v)} style={{
@@ -279,11 +467,15 @@ export default function App() {
             </button>
           </div>
 
-          {/* Content — Detail floats as an overlay so it never squeezes the canvas */}
-          <div style={{ flex: 1, position: "relative", minHeight: 0, minWidth: 0, background: "var(--bg)" }}>
-            {view === "timeline" && <Timeline />}
-            {view === "library" && <Library />}
-            {view === "graph" && <GraphView />}
+          {/* Content — Detail overlays the right edge (absolute) instead of sitting
+              as a flex sibling, so opening/closing it never resizes the main view
+              (which would jolt the Graph canvas's camera via its ResizeObserver). */}
+          <div style={{ flex: 1, display: "flex", minHeight: 0, minWidth: 0, background: "var(--bg)", position: "relative" }}>
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", position: "relative", minHeight: 0, minWidth: 0 }}>
+              {view === "timeline" && <Timeline />}
+              {view === "library" && <Library />}
+              {view === "graph" && <GraphView />}
+            </div>
             <Detail />
           </div>
         </main>

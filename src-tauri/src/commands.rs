@@ -1,6 +1,6 @@
 use chronos_core::model::Kind;
-use chronos_core::Problem;
-use chronos_index::{ConnectedNode, Filters, FullGraph, IndexReport, LocalGraph, NodeSummary, Page, TimelineSlice, TimelineWindow};
+use chronos_core::{Lens, Problem};
+use chronos_index::{ConnectedNode, Filters, FullGraph, IndexReport, LocalGraph, NodeSummary, Page, SearchHit, TimelineSlice, TimelineWindow};
 use tauri::State;
 
 use crate::dto::{assemble, DeleteReport, NodeDetail};
@@ -79,6 +79,36 @@ pub fn top_connected_impl(h: &VaultHandle, limit: i64) -> Result<Vec<ConnectedNo
 pub fn full_graph_impl(h: &VaultHandle) -> Result<FullGraph, ApiError> {
     let index = h.index.lock();
     Ok(index.full_graph()?)
+}
+
+/// Safety cap on rows returned for one search (the frontend asks for far
+/// fewer; this only guards a pathological explicit limit).
+const SEARCH_CAP: i64 = 50;
+
+pub fn search_impl(
+    h: &VaultHandle,
+    query: String,
+    kinds: Option<Vec<String>>,
+    limit: Option<i64>,
+) -> Result<Vec<SearchHit>, ApiError> {
+    let kinds: Option<Vec<Kind>> = kinds.map(|ks| ks.iter().filter_map(|k| Kind::from_str(k)).collect());
+    let limit = limit.unwrap_or(20).min(SEARCH_CAP);
+    let index = h.index.lock();
+    Ok(index.search(&query, kinds.as_deref(), limit)?)
+}
+
+// ── lens inner fns (SD-8.6) ───────────────────────────────────────────────────
+
+pub fn lens_list_impl(h: &VaultHandle) -> Result<Vec<Lens>, ApiError> {
+    Ok(h.vault.lock().list_lenses()?)
+}
+
+pub fn lens_save_impl(h: &VaultHandle, lens: Lens) -> Result<Vec<Lens>, ApiError> {
+    Ok(h.vault.lock().save_lens(lens)?)
+}
+
+pub fn lens_delete_impl(h: &VaultHandle, name: String) -> Result<Vec<Lens>, ApiError> {
+    Ok(h.vault.lock().delete_lens(&name)?)
 }
 
 // ── mutate inner fns ─────────────────────────────────────────────────────────
@@ -190,6 +220,160 @@ pub fn delete_node_impl(
     Ok(DeleteReport { id, now_dangling })
 }
 
+/// Rename a node and rewrite every inbound reference (SD-5.6). Runs the whole
+/// pipeline under the write mutex: rewrite referrers' frontmatter, move the
+/// target file (atomic write of the new stem + delete of the old), reindex,
+/// emit one `vault_changed`. Partial failure leaves dangling-link warnings in
+/// the Problems panel, never silent corruption — re-running fixes them.
+pub fn rename_node_impl(
+    h: &VaultHandle,
+    id: String,
+    new_id: String,
+    emit: Option<&tauri::AppHandle>,
+) -> Result<crate::dto::RenameReport, ApiError> {
+    let new_id = chronos_core::slugify(&new_id).to_string();
+    tracing::info!(old = id, new = new_id, "rename_node");
+
+    if new_id == id {
+        return Ok(crate::dto::RenameReport {
+            old_id: id.clone(),
+            new_id,
+            refs_rewritten: 0,
+            files_touched: vec![],
+        });
+    }
+
+    // Target must exist; resolve its kind for the later delete.
+    let kind = {
+        let index = h.index.lock();
+        let rec = index.get_node(&id)?.ok_or_else(|| ApiError::NotFound { id: id.clone() })?;
+        Kind::from_str(&rec.summary.kind).ok_or_else(|| ApiError::NotFound { id: id.clone() })?
+    };
+    let referrers = { h.index.lock().inbound_referrers(&id)? };
+
+    let mut refs_rewritten: u32 = 0;
+    let mut files_touched: Vec<String> = Vec::new();
+    let mut touched_ids: Vec<String> = Vec::new();
+
+    {
+        let vault = h.vault.lock();
+        let entries = vault.scan()?;
+        if entries.iter().any(|e| e.id == new_id) {
+            return Err(ApiError::SlugConflict { id: new_id });
+        }
+
+        // 1. Rewrite each referrer's frontmatter (skip the target — handled below).
+        for rid in referrers.iter().filter(|r| **r != id) {
+            let Some(entry) = entries.iter().find(|e| &e.id == rid) else { continue };
+            // Unparseable referrer: cannot rewrite; its stale ref becomes a
+            // dangling-link warning at reindex (SD-5.6 partial-failure policy).
+            let Some(mut node) = vault.read_node(entry)?.node else { continue };
+            let n = node.rewrite_ref(&id, &new_id);
+            if n > 0 {
+                vault.write_node(&node)?;
+                refs_rewritten += n as u32;
+                files_touched.push(entry.rel_path.clone());
+                touched_ids.push(rid.clone());
+            }
+        }
+
+        // 2. Move the target: rewrite any self-reference, set the new stem,
+        //    write the new file, delete the old.
+        let entry = entries
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| ApiError::NotFound { id: id.clone() })?;
+        let mut node = vault.read_node(entry)?.node.ok_or_else(|| ApiError::Io {
+            message: format!("cannot rename unparseable file {}", entry.rel_path),
+        })?;
+        refs_rewritten += node.rewrite_ref(&id, &new_id) as u32;
+        node.set_id(new_id.clone());
+        vault.write_node(&node)?;
+        vault.delete_node(kind, &id)?;
+    }
+
+    // 3. Reindex the touched set (full incremental diff catches everything).
+    {
+        let vault = h.vault.lock();
+        let mut index = h.index.lock();
+        index.incremental(&vault)?;
+    }
+
+    tracing::info!(
+        old = id,
+        new = new_id,
+        refs = refs_rewritten,
+        files = files_touched.len(),
+        "rename_node ok"
+    );
+    if let Some(app) = emit {
+        let mut changed = touched_ids;
+        changed.push(new_id.clone());
+        crate::events::emit_changed(app, changed, vec![id.clone()]);
+        crate::events::emit_problems(app, h);
+    }
+
+    Ok(crate::dto::RenameReport { old_id: id, new_id, refs_rewritten, files_touched })
+}
+
+/// Copy a foreign file into `assets/` and point a document's `file_path` at
+/// it (SD-7.2 command #11, vault.rs `attach_asset`). The one command that
+/// legitimately reads a path outside the vault — it only *reads* `src_path`
+/// (user-chosen via the OS file dialog) and *writes* under `assets/` by
+/// filename only, so there is no traversal risk on the write side.
+pub fn attach_file_impl(
+    h: &VaultHandle,
+    node_id: String,
+    src_path: String,
+    emit: Option<&tauri::AppHandle>,
+) -> Result<NodeDetail, ApiError> {
+    tracing::info!(id = node_id, src = src_path, "attach_file");
+    let kind = {
+        let index = h.index.lock();
+        let rec = index.get_node(&node_id)?.ok_or_else(|| ApiError::NotFound { id: node_id.clone() })?;
+        Kind::from_str(&rec.summary.kind).ok_or_else(|| ApiError::NotFound { id: node_id.clone() })?
+    };
+    if kind != Kind::Document {
+        return Err(ApiError::Io {
+            message: format!("'{node_id}' is a {}, not a document — only documents take an attached file", kind.as_str()),
+        });
+    }
+
+    {
+        let vault = h.vault.lock();
+        let entries = vault.scan()?;
+        let entry = entries
+            .iter()
+            .find(|e| e.id == node_id)
+            .ok_or_else(|| ApiError::NotFound { id: node_id.clone() })?;
+        let mut node = vault.read_node(entry)?.node.ok_or_else(|| ApiError::Io {
+            message: format!("cannot attach to unparseable file {}", entry.rel_path),
+        })?;
+        let rel = vault.attach_asset(std::path::Path::new(&src_path))?;
+        if let chronos_core::model::Node::Document(d) = &mut node {
+            d.file_path = Some(rel);
+        }
+        vault.write_node(&node)?;
+    }
+    {
+        let vault = h.vault.lock();
+        let mut index = h.index.lock();
+        index.incremental(&vault)?;
+    }
+
+    let detail = {
+        let vault = h.vault.lock();
+        let index = h.index.lock();
+        assemble(&vault, &index, &node_id)?.ok_or_else(|| ApiError::NotFound { id: node_id.clone() })?
+    };
+
+    tracing::info!(id = node_id, "attach_file ok");
+    if let Some(app) = emit {
+        crate::events::emit_changed(app, vec![node_id], vec![]);
+    }
+    Ok(detail)
+}
+
 // ── tauri commands ────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -200,8 +384,10 @@ pub fn get_vault_info(state: State<'_, AppState>) -> Option<VaultInfo> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_vault(state: State<'_, AppState>, path: String) -> Result<VaultInfo, ApiError> {
-    state.open_vault(std::path::PathBuf::from(path))
+pub fn open_vault(state: State<'_, AppState>, app: tauri::AppHandle, path: String) -> Result<VaultInfo, ApiError> {
+    let info = state.open_vault(std::path::PathBuf::from(path))?;
+    state.arm_watcher(&app);
+    Ok(info)
 }
 
 #[tauri::command]
@@ -263,6 +449,30 @@ pub fn delete_node(
 
 #[tauri::command]
 #[specta::specta]
+pub fn rename_node(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    id: String,
+    new_id: String,
+) -> Result<crate::dto::RenameReport, ApiError> {
+    let h = state.current_vault()?;
+    rename_node_impl(&h, id, new_id, Some(&app))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn attach_file(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    node_id: String,
+    src_path: String,
+) -> Result<NodeDetail, ApiError> {
+    let h = state.current_vault()?;
+    attach_file_impl(&h, node_id, src_path, Some(&app))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn query_timeline(
     state: State<'_, AppState>,
     window: TimelineWindow,
@@ -296,6 +506,39 @@ pub fn top_connected(state: State<'_, AppState>, limit: i64) -> Result<Vec<Conne
 pub fn full_graph(state: State<'_, AppState>) -> Result<FullGraph, ApiError> {
     let h = state.current_vault()?;
     full_graph_impl(&h)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn lens_list(state: State<'_, AppState>) -> Result<Vec<Lens>, ApiError> {
+    let h = state.current_vault()?;
+    lens_list_impl(&h)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn lens_save(state: State<'_, AppState>, lens: Lens) -> Result<Vec<Lens>, ApiError> {
+    let h = state.current_vault()?;
+    lens_save_impl(&h, lens)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn lens_delete(state: State<'_, AppState>, name: String) -> Result<Vec<Lens>, ApiError> {
+    let h = state.current_vault()?;
+    lens_delete_impl(&h, name)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn search(
+    state: State<'_, AppState>,
+    query: String,
+    kinds: Option<Vec<String>>,
+    limit: Option<i64>,
+) -> Result<Vec<SearchHit>, ApiError> {
+    let h = state.current_vault()?;
+    search_impl(&h, query, kinds, limit)
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -407,6 +650,156 @@ mod tests {
         )]);
         delete_node_impl(&h, "x".into(), None).unwrap();
         assert_eq!(list_nodes_impl(&h, None, None, None, None).unwrap().total, 0);
+    }
+
+    #[test]
+    fn rename_moves_file_and_rewrites_referrers() {
+        let (_d, h) = make_handle(&[
+            ("entities/openai.md", "---\nkind: entity\nname: OpenAI\ntype: org\n---\n"),
+            ("concepts/scaling.md", "---\nkind: concept\nname: Scaling\n---\n"),
+            ("documents/paper.md", "---\nkind: document\ntitle: Paper\n---\n"),
+            ("events/launch.md", "---\nkind: event\ntitle: Launch\ndate: 2022\nconcepts: [scaling]\nlinks:\n  - to: openai\n    relation: involves\n---\n"),
+            ("documents/review.md", "---\nkind: document\ntitle: Review\nlinks:\n  - to: launch\n    relation: supports\n    sources: [paper]\n---\n"),
+        ]);
+
+        // rename the entity openai -> open-ai
+        let report = rename_node_impl(&h, "openai".into(), "open-ai".into(), None).unwrap();
+        assert_eq!(report.old_id, "openai");
+        assert_eq!(report.new_id, "open-ai");
+        assert_eq!(report.refs_rewritten, 1); // launch's involves link
+        assert_eq!(report.files_touched, vec!["events/launch.md".to_string()]);
+
+        {
+            let v = h.vault.lock();
+            assert!(!v.root().join("entities/openai.md").exists(), "old file gone");
+            assert!(v.root().join("entities/open-ai.md").exists(), "new file present");
+            let launch = std::fs::read_to_string(v.root().join("events/launch.md")).unwrap();
+            assert!(launch.contains("to: open-ai"), "involves link rewritten");
+        }
+
+        // old id no longer resolves; new id does
+        assert!(get_node_impl(&h, "openai".into()).is_err());
+        assert_eq!(get_node_impl(&h, "open-ai".into()).unwrap().id, "open-ai");
+
+        // rename a concept that is referenced via concepts[] (node_refs path)
+        let r2 = rename_node_impl(&h, "scaling".into(), "scale".into(), None).unwrap();
+        assert_eq!(r2.refs_rewritten, 1);
+        {
+            let v = h.vault.lock();
+            let launch = std::fs::read_to_string(v.root().join("events/launch.md")).unwrap();
+            assert!(launch.contains("scale"), "concepts[] rewritten");
+        }
+
+        // rename a document referenced via links.sources
+        let r3 = rename_node_impl(&h, "paper".into(), "the-paper".into(), None).unwrap();
+        assert_eq!(r3.refs_rewritten, 1);
+        {
+            let v = h.vault.lock();
+            let review = std::fs::read_to_string(v.root().join("documents/review.md")).unwrap();
+            assert!(review.contains("the-paper"), "sources[] rewritten");
+        }
+    }
+
+    #[test]
+    fn rename_to_existing_id_conflicts() {
+        let (_d, h) = make_handle(&[
+            ("events/a.md", "---\nkind: event\ntitle: A\ndate: 2000\n---\n"),
+            ("events/b.md", "---\nkind: event\ntitle: B\ndate: 2001\n---\n"),
+        ]);
+        let err = rename_node_impl(&h, "a".into(), "b".into(), None).unwrap_err();
+        assert!(matches!(err, crate::error::ApiError::SlugConflict { .. }));
+        // both files still present
+        let v = h.vault.lock();
+        assert!(v.root().join("events/a.md").exists());
+        assert!(v.root().join("events/b.md").exists());
+    }
+
+    #[test]
+    fn rename_unknown_id_not_found() {
+        let (_d, h) = make_handle(&[]);
+        let err = rename_node_impl(&h, "ghost".into(), "spirit".into(), None).unwrap_err();
+        assert!(matches!(err, crate::error::ApiError::NotFound { .. }));
+    }
+
+    #[test]
+    fn rename_normalizes_new_id_to_slug() {
+        let (_d, h) = make_handle(&[(
+            "events/x.md",
+            "---\nkind: event\ntitle: X\ndate: 2000\n---\n",
+        )]);
+        let report = rename_node_impl(&h, "x".into(), "Hello World!".into(), None).unwrap();
+        assert_eq!(report.new_id, "hello-world");
+        let v = h.vault.lock();
+        assert!(v.root().join("events/hello-world.md").exists());
+    }
+
+    #[test]
+    fn attach_file_copies_into_assets_and_sets_path() {
+        let (d, h) = make_handle(&[(
+            "documents/d.md",
+            "---\nkind: document\ntitle: D\n---\n",
+        )]);
+        let src = d.path().join("incoming.pdf");
+        std::fs::write(&src, b"%PDF-fake").unwrap();
+
+        let detail = attach_file_impl(&h, "d".into(), src.to_str().unwrap().into(), None).unwrap();
+        let fm = detail.frontmatter.as_object().unwrap();
+        assert_eq!(fm["file_path"].as_str(), Some("assets/incoming.pdf"));
+
+        let v = h.vault.lock();
+        assert!(v.root().join("assets/incoming.pdf").exists());
+    }
+
+    #[test]
+    fn search_impl_finds_title_hit() {
+        let (_d, h) = make_handle(&[(
+            "events/a.md",
+            "---\nkind: event\ntitle: Scaling Laws\ndate: 2022\n---\n",
+        )]);
+        let hits = search_impl(&h, "scaling".into(), None, None).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "a");
+    }
+
+    #[test]
+    fn search_impl_filters_by_kind() {
+        let (_d, h) = make_handle(&[
+            ("events/a.md", "---\nkind: event\ntitle: Scaling Laws\ndate: 2022\n---\n"),
+            ("documents/b.md", "---\nkind: document\ntitle: Scaling Paper\n---\n"),
+        ]);
+        let hits = search_impl(&h, "scaling".into(), Some(vec!["document".into()]), None).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "b");
+    }
+
+    #[test]
+    fn lens_save_list_delete_round_trip() {
+        let (_d, h) = make_handle(&[]);
+        let lens = chronos_core::Lens {
+            name: "india".into(),
+            filters: chronos_index::Filters { tags: vec!["politics".into()], entities: vec![], concepts: vec![] },
+            view: "timeline".into(),
+        };
+        let after_save = lens_save_impl(&h, lens.clone()).unwrap();
+        assert_eq!(after_save, vec![lens.clone()]);
+        assert_eq!(lens_list_impl(&h).unwrap(), vec![lens]);
+
+        let after_delete = lens_delete_impl(&h, "india".into()).unwrap();
+        assert!(after_delete.is_empty());
+        assert!(lens_list_impl(&h).unwrap().is_empty());
+    }
+
+    #[test]
+    fn attach_file_to_non_document_errors() {
+        let (d, h) = make_handle(&[(
+            "events/e.md",
+            "---\nkind: event\ntitle: E\ndate: 2000\n---\n",
+        )]);
+        let src = d.path().join("incoming.pdf");
+        std::fs::write(&src, b"%PDF-fake").unwrap();
+
+        let err = attach_file_impl(&h, "e".into(), src.to_str().unwrap().into(), None).unwrap_err();
+        assert!(matches!(err, crate::error::ApiError::Io { .. }));
     }
 
     #[test]

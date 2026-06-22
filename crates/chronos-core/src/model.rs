@@ -486,6 +486,54 @@ impl Node {
             Node::Claim(n) => n.color.as_deref(),
         }
     }
+
+    /// Set the node's id (filename stem). Used by the rename refactor (SD-5.6).
+    pub fn set_id(&mut self, id: Slug) {
+        match self {
+            Node::Event(n) => n.id = id,
+            Node::Document(n) => n.id = id,
+            Node::Entity(n) => n.id = id,
+            Node::Concept(n) => n.id = id,
+            Node::Claim(n) => n.id = id,
+        }
+    }
+
+    /// Rewrite every reference to `old` id → `new` across this node's links
+    /// (`to` targets and `sources`) and, for events, the `concepts[]` field
+    /// (entity refs are `involves` links, already covered by `to`). Returns the
+    /// number of individual references rewritten. Drives the rename refactor
+    /// (SD-5.6): one referrer file at a time, under the write mutex.
+    pub fn rewrite_ref(&mut self, old: &str, new: &str) -> usize {
+        let mut n = 0;
+        let links = match self {
+            Node::Event(x) => &mut x.links,
+            Node::Document(x) => &mut x.links,
+            Node::Entity(x) => &mut x.links,
+            Node::Concept(x) => &mut x.links,
+            Node::Claim(x) => &mut x.links,
+        };
+        for link in links.iter_mut() {
+            if link.to == old {
+                link.to = new.to_string();
+                n += 1;
+            }
+            for s in link.sources.iter_mut() {
+                if s == old {
+                    *s = new.to_string();
+                    n += 1;
+                }
+            }
+        }
+        if let Node::Event(e) = self {
+            for c in e.concepts.iter_mut() {
+                if c == old {
+                    *c = new.to_string();
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
 }
 
 pub type Slug = String;
@@ -917,6 +965,80 @@ mod tests {
             extra: Default::default(),
         });
         assert_eq!(d.slug_source(), "Julius Caesar");
+    }
+
+    #[test]
+    fn rewrite_ref_rewrites_links_sources_and_concepts() {
+        let mut node = Node::Event(Event {
+            id: "war".into(),
+            title: "War".into(),
+            date: EventDate::Point(Edtf::parse("1971").unwrap()),
+            tags: vec![],
+            concepts: vec!["old".into(), "keep".into()],
+            links: vec![
+                Link {
+                    to: "old".into(),
+                    relation: Relation::Involves,
+                    role: None,
+                    confidence: None,
+                    note: None,
+                    sources: vec!["old".into(), "doc".into()],
+                    extra: Default::default(),
+                },
+                Link {
+                    to: "other".into(),
+                    relation: Relation::Causes,
+                    role: None,
+                    confidence: None,
+                    note: None,
+                    sources: vec![],
+                    extra: Default::default(),
+                },
+            ],
+            body: "b".into(),
+            color: None,
+            extra: Default::default(),
+        });
+        // link.to (1) + link.sources (1) + concepts (1) = 3
+        assert_eq!(node.rewrite_ref("old", "new"), 3);
+        let Node::Event(e) = &node else { panic!() };
+        assert_eq!(e.links[0].to, "new");
+        assert_eq!(e.links[0].sources, vec!["new".to_string(), "doc".to_string()]);
+        assert_eq!(e.links[1].to, "other");
+        assert_eq!(e.concepts, vec!["new".to_string(), "keep".to_string()]);
+    }
+
+    #[test]
+    fn rewrite_ref_no_match_returns_zero() {
+        let mut node = Node::Concept(Concept {
+            id: "x".into(),
+            name: "X".into(),
+            date: None,
+            end_date: None,
+            tags: vec![],
+            links: vec![],
+            body: String::new(),
+            color: None,
+            extra: Default::default(),
+        });
+        assert_eq!(node.rewrite_ref("old", "new"), 0);
+    }
+
+    #[test]
+    fn set_id_changes_stem() {
+        let mut node = Node::Concept(Concept {
+            id: "old".into(),
+            name: "X".into(),
+            date: None,
+            end_date: None,
+            tags: vec![],
+            links: vec![],
+            body: String::new(),
+            color: None,
+            extra: Default::default(),
+        });
+        node.set_id("new".into());
+        assert_eq!(node.id(), "new");
     }
 
     #[test]

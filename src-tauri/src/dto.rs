@@ -30,6 +30,16 @@ pub struct DeleteReport {
     pub now_dangling: Vec<String>,
 }
 
+#[derive(Debug, serde::Serialize, specta::Type)]
+pub struct RenameReport {
+    pub old_id: String,
+    pub new_id: String,
+    /// Count of individual references rewritten across referrer files (SD-5.6).
+    pub refs_rewritten: u32,
+    /// Referrer files whose frontmatter was rewritten (excludes the renamed file).
+    pub files_touched: Vec<String>,
+}
+
 /// Merge parsed file (body + frontmatter) with the index record (links + problems).
 /// Returns None if `id` is not in the index (node doesn't exist or failed to parse).
 pub fn assemble(vault: &Vault, index: &Index, id: &str) -> Result<Option<NodeDetail>, ApiError> {

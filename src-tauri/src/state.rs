@@ -93,6 +93,10 @@ pub struct AppState {
     /// Arc so commands can clone and release this lock before doing slow work.
     pub handle: Mutex<Option<Arc<VaultHandle>>>,
     pub config_path: PathBuf,
+    /// Holds the active file watcher (Phase 3) — dropping/replacing it stops
+    /// watching the previous vault. None until `arm_watcher` is called (no
+    /// AppHandle is available at `AppState::new` time).
+    pub watcher: Mutex<Option<notify::RecommendedWatcher>>,
 }
 
 impl AppState {
@@ -100,6 +104,17 @@ impl AppState {
         Self {
             handle: Mutex::new(initial.map(Arc::new)),
             config_path,
+            watcher: Mutex::new(None),
+        }
+    }
+
+    /// (Re)arm the file watcher on the current vault, replacing (and thereby
+    /// stopping) any previous one. No-op if no vault is open.
+    pub fn arm_watcher(&self, app: &tauri::AppHandle) {
+        let Some(handle) = self.handle.lock().clone() else { return };
+        match crate::watcher::watch_vault(app.clone(), handle) {
+            Ok(w) => *self.watcher.lock() = Some(w),
+            Err(e) => tracing::warn!("failed to start file watcher: {e}"),
         }
     }
 
@@ -120,8 +135,22 @@ impl AppState {
     }
 
     /// Open an existing folder as a vault (Vault::init is idempotent — safe to
-    /// call on a pre-existing vault).
+    /// call on a pre-existing vault). `path` is JS-supplied (SD-10): reject
+    /// anything that doesn't already exist as a directory, rather than
+    /// silently `mkdir -p`-ing an arbitrary filesystem location. Canonicalize
+    /// so the stored root is consistent regardless of how the path was
+    /// spelled (symlinks, `..`, relative components) — every later vault file
+    /// op joins from this root, so a canonical root is what keeps them
+    /// resolved under it.
     pub fn open_vault(&self, path: PathBuf) -> Result<VaultInfo, crate::error::ApiError> {
+        let path = path.canonicalize().map_err(|_| crate::error::ApiError::Io {
+            message: format!("'{}' does not exist", path.display()),
+        })?;
+        if !path.is_dir() {
+            return Err(crate::error::ApiError::Io {
+                message: format!("'{}' is not a directory", path.display()),
+            });
+        }
         tracing::info!(path = %path.display(), "open_vault");
         // Bootstrap outside the lock so slow indexing doesn't block other commands.
         let handle = VaultHandle::bootstrap(path.clone())?;
@@ -135,5 +164,38 @@ impl AppState {
     fn persist_config(&self, vault_path: Option<&PathBuf>) {
         let cfg = AppConfig { last_vault: vault_path.cloned() };
         cfg.save(&self.config_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        (dir, AppState::new(PathBuf::from("/tmp/chronos-test-config.json"), None))
+    }
+
+    #[test]
+    fn open_vault_rejects_nonexistent_path() {
+        let (dir, app) = state();
+        let err = app.open_vault(dir.path().join("ghost")).unwrap_err();
+        assert!(matches!(err, crate::error::ApiError::Io { .. }));
+    }
+
+    #[test]
+    fn open_vault_rejects_a_file_path() {
+        let (dir, app) = state();
+        let file = dir.path().join("not-a-dir.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let err = app.open_vault(file).unwrap_err();
+        assert!(matches!(err, crate::error::ApiError::Io { .. }));
+    }
+
+    #[test]
+    fn open_vault_accepts_existing_dir() {
+        let (dir, app) = state();
+        let info = app.open_vault(dir.path().to_path_buf()).unwrap();
+        assert_eq!(info.path, dir.path().canonicalize().unwrap().to_string_lossy());
     }
 }

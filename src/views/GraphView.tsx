@@ -127,7 +127,7 @@ export function GraphView() {
   };
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, position: "relative" }}>
+    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", minWidth: 0, position: "relative" }}>
       {isLoading && <div style={{ padding: 24, color: "var(--ink-3)" }}>Loading…</div>}
       {data && data.nodes.length === 0 && (
         <div

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands } from "./client";
 import { keys } from "./keys";
 import type { Draft, NodeDetail, Filters, TimelineWindow, LocalGraph, FullGraph } from "./client";
-import type { VaultInfo } from "../bindings";
+import type { Lens, VaultInfo } from "../bindings";
 
 // unwrap the tauri-specta Result envelope
 async function unwrap<T>(
@@ -92,6 +92,37 @@ export function useDelete() {
   });
 }
 
+export function useRename() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { id: string; newId: string }) =>
+      unwrap(commands.renameNode(vars.id, vars.newId)),
+    onSuccess: (report) => {
+      // old id is gone; everything that could reference it may have changed.
+      qc.removeQueries({ queryKey: keys.node(report.old_id) });
+      qc.invalidateQueries({ queryKey: ["node"] });
+      qc.invalidateQueries({ queryKey: ["list"] });
+      qc.invalidateQueries({ queryKey: ["timeline"] });
+      qc.invalidateQueries({ queryKey: ["fullGraph"] });
+      qc.invalidateQueries({ queryKey: ["localGraph"] });
+      qc.invalidateQueries({ queryKey: ["topConnected"] });
+      qc.invalidateQueries({ queryKey: keys.problems() });
+    },
+  });
+}
+
+export function useAttachFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { nodeId: string; srcPath: string }) =>
+      unwrap(commands.attachFile(vars.nodeId, vars.srcPath)),
+    onSuccess: (detail: NodeDetail) => {
+      qc.setQueryData(keys.node(detail.id), detail);
+      qc.invalidateQueries({ queryKey: ["list"] });
+    },
+  });
+}
+
 export function useReindex() {
   const qc = useQueryClient();
   return useMutation({
@@ -142,6 +173,40 @@ export function useTopConnected(limit = 10) {
   return useQuery({
     queryKey: ["topConnected", limit],
     queryFn: () => unwrap(commands.topConnected(limit)),
+  });
+}
+
+/** Vault-wide FTS (SD-6.3 search). Caller debounces `query`; disabled while empty. */
+export function useSearch(query: string, kinds?: string[]) {
+  const q = query.trim();
+  return useQuery({
+    queryKey: ["search", q, kinds ?? null],
+    queryFn: () => unwrap(commands.search(q, kinds ?? null, 8)),
+    enabled: q.length > 0,
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useLenses() {
+  return useQuery({
+    queryKey: ["lenses"],
+    queryFn: () => unwrap(commands.lensList()),
+  });
+}
+
+export function useSaveLens() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lens: Lens) => unwrap(commands.lensSave(lens)),
+    onSuccess: (lenses) => qc.setQueryData(["lenses"], lenses),
+  });
+}
+
+export function useDeleteLens() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => unwrap(commands.lensDelete(name)),
+    onSuccess: (lenses) => qc.setQueryData(["lenses"], lenses),
   });
 }
 

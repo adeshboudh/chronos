@@ -6,7 +6,7 @@ pub mod queries;
 pub mod schema;
 
 pub use indexer::{FileRecord, IndexReport};
-pub use queries::{ConnectedNode, Filters, FullGraph, GraphEdge, GraphNode, LocalGraph, NodeRecord, NodeSummary, Page, ResolvedLink, TimelineSlice, TimelineWindow};
+pub use queries::{ConnectedNode, Filters, FullGraph, GraphEdge, GraphNode, LocalGraph, NodeRecord, NodeSummary, Page, ResolvedLink, SearchHit, TimelineSlice, TimelineWindow};
 pub use schema::{INDEX_SCHEMA_VERSION, Index, IndexError};
 
 #[cfg(test)]
@@ -25,6 +25,7 @@ mod specta_smoke {
         assert_type::<crate::GraphNode>();
         assert_type::<crate::GraphEdge>();
         assert_type::<crate::ConnectedNode>();
+        assert_type::<crate::SearchHit>();
     }
 }
 

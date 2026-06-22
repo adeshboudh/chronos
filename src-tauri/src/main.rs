@@ -5,6 +5,7 @@ mod dto;
 mod error;
 mod events;
 mod state;
+mod watcher;
 
 use state::{AppConfig, AppState, VaultHandle};
 use tauri::Manager;
@@ -68,6 +69,7 @@ fn main() {
             {
                 let _ = win.set_icon(icon);
             }
+            app.state::<AppState>().arm_watcher(app.handle());
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -89,6 +91,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::full_graph,
             commands::upsert_node,
             commands::delete_node,
+            commands::rename_node,
+            commands::attach_file,
+            commands::search,
+            commands::lens_list,
+            commands::lens_save,
+            commands::lens_delete,
         ])
         .events(collect_events![
             events::VaultChanged,

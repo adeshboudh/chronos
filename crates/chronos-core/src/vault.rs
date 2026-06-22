@@ -8,6 +8,7 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 
 use crate::frontmatter::{ParseOutcome, parse_node, serialize_node};
+use crate::lens::Lens;
 use crate::model::{Kind, Node};
 
 pub const KIND_DIRS: [Kind; 5] = [
@@ -185,6 +186,50 @@ impl Vault {
         tracing::debug!(src = %src.display(), dest = %candidate, "attach_asset");
         Ok(format!("assets/{candidate}"))
     }
+
+    /// Saved lenses (SD-8.6, D15): user data, never in `index.db`. Missing
+    /// file ⇒ empty list, not an error (a fresh vault has none yet).
+    pub fn list_lenses(&self) -> io::Result<Vec<Lens>> {
+        let path = self.root.join(".vault/lenses.yaml");
+        if !path.exists() {
+            return Ok(vec![]);
+        }
+        let raw = fs::read_to_string(path)?;
+        serde_yaml_ng::from_str(&raw).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    fn write_lenses(&self, lenses: &[Lens]) -> io::Result<()> {
+        use std::io::Write;
+        let dir = self.root.join(".vault");
+        fs::create_dir_all(&dir)?;
+        let yaml = serde_yaml_ng::to_string(lenses)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        tmp.write_all(yaml.as_bytes())?;
+        tmp.flush()?;
+        tmp.persist(dir.join("lenses.yaml")).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    /// Upsert by name; returns the full list after the change.
+    pub fn save_lens(&self, lens: Lens) -> io::Result<Vec<Lens>> {
+        let mut lenses = self.list_lenses()?;
+        match lenses.iter_mut().find(|l| l.name == lens.name) {
+            Some(existing) => *existing = lens,
+            None => lenses.push(lens),
+        }
+        self.write_lenses(&lenses)?;
+        Ok(lenses)
+    }
+
+    /// Delete by name; returns the full list after the change. No-op (not an
+    /// error) if the name doesn't exist.
+    pub fn delete_lens(&self, name: &str) -> io::Result<Vec<Lens>> {
+        let mut lenses = self.list_lenses()?;
+        lenses.retain(|l| l.name != name);
+        self.write_lenses(&lenses)?;
+        Ok(lenses)
+    }
 }
 
 #[cfg(test)]
@@ -339,5 +384,52 @@ mod tests {
         assert_eq!(vault.attach_asset(&src).unwrap(), "assets/paper-2.pdf");
         assert_eq!(vault.attach_asset(&src).unwrap(), "assets/paper-3.pdf");
         assert!(dir.path().join("assets/paper-2.pdf").exists());
+    }
+
+    fn sample_lens(name: &str) -> Lens {
+        Lens {
+            name: name.into(),
+            filters: crate::filters::Filters { tags: vec!["ai".into()], entities: vec![], concepts: vec![] },
+            view: "timeline".into(),
+        }
+    }
+
+    #[test]
+    fn list_lenses_missing_file_is_empty_not_error() {
+        let (_dir, vault) = sample_vault();
+        assert_eq!(vault.list_lenses().unwrap(), vec![]);
+    }
+
+    #[test]
+    fn save_lens_round_trips_and_upserts_by_name() {
+        let (_dir, vault) = sample_vault();
+        vault.save_lens(sample_lens("india")).unwrap();
+        let after = vault.save_lens(sample_lens("us")).unwrap();
+        assert_eq!(after.len(), 2);
+
+        let mut updated = sample_lens("india");
+        updated.view = "graph".into();
+        let after = vault.save_lens(updated).unwrap();
+        assert_eq!(after.len(), 2); // upsert, not append
+        let india = after.iter().find(|l| l.name == "india").unwrap();
+        assert_eq!(india.view, "graph");
+
+        let reloaded = vault.list_lenses().unwrap();
+        assert_eq!(reloaded.len(), 2);
+    }
+
+    #[test]
+    fn delete_lens_removes_by_name() {
+        let (_dir, vault) = sample_vault();
+        vault.save_lens(sample_lens("india")).unwrap();
+        vault.save_lens(sample_lens("us")).unwrap();
+
+        let after = vault.delete_lens("india").unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].name, "us");
+
+        // deleting an unknown name is a no-op, not an error
+        let after = vault.delete_lens("ghost").unwrap();
+        assert_eq!(after.len(), 1);
     }
 }

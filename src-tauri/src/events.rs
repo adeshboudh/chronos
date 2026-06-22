@@ -13,11 +13,32 @@ pub struct ProblemsUpdated {
     pub warning_count: u32,
 }
 
-pub fn emit_changed(app: &tauri::AppHandle, changed: Vec<String>, removed: Vec<String>) {
+// Generic over the runtime (not just `tauri::AppHandle` = `AppHandle<Wry>`)
+// so `watcher.rs` can drive these against `tauri::test::MockRuntime` in tests.
+pub fn emit_changed<R: tauri::Runtime, H: tauri::Emitter<R> + tauri::Manager<R>>(
+    app: &H,
+    changed: Vec<String>,
+    removed: Vec<String>,
+) {
     let _ = VaultChanged { changed, removed, source: "app".into() }.emit(app);
 }
 
-pub fn emit_problems(app: &tauri::AppHandle, h: &crate::state::VaultHandle) {
+/// Same payload shape, `source: "external"` — a file changed on disk outside
+/// any Chronos command (the file watcher, SD-13 #4). The frontend listener
+/// doesn't branch on `source`; it exists so a future UI ("vault changed on
+/// disk" toast) can distinguish the two without a payload change.
+pub fn emit_changed_external<R: tauri::Runtime, H: tauri::Emitter<R> + tauri::Manager<R>>(
+    app: &H,
+    changed: Vec<String>,
+    removed: Vec<String>,
+) {
+    let _ = VaultChanged { changed, removed, source: "external".into() }.emit(app);
+}
+
+pub fn emit_problems<R: tauri::Runtime, H: tauri::Emitter<R> + tauri::Manager<R>>(
+    app: &H,
+    h: &crate::state::VaultHandle,
+) {
     let problems = h.index.lock().list_problems().unwrap_or_default();
     let errors = problems
         .iter()

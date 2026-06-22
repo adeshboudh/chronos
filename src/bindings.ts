@@ -95,6 +95,54 @@ async deleteNode(id: string) : Promise<Result<DeleteReport, ApiError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async renameNode(id: string, newId: string) : Promise<Result<RenameReport, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_node", { id, newId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async attachFile(nodeId: string, srcPath: string) : Promise<Result<NodeDetail, ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("attach_file", { nodeId, srcPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async search(query: string, kinds: string[] | null, limit: number | null) : Promise<Result<SearchHit[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("search", { query, kinds, limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async lensList() : Promise<Result<Lens[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("lens_list") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async lensSave(lens: Lens) : Promise<Result<Lens[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("lens_save", { lens }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async lensDelete(name: string) : Promise<Result<Lens[], ApiError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("lens_delete", { name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -155,10 +203,6 @@ export type EntityType = "person" | "org" | "place" | "product" | "party" | "ins
  * §5.1 date invariant made unrepresentable-wrong by construction.
  */
 export type EventDate = { Point: string } | { Range: { start: string; end: string | null } }
-/**
- * The one filter payload shared by list_nodes / query_timeline / search and
- * persisted by a Lens (SD-6.3).
- */
 export type Filters = { tags?: string[]; entities?: string[]; concepts?: string[] }
 /**
  * Result of a full_graph query: every node and edge in the vault. No
@@ -181,6 +225,7 @@ export type GraphNode = { id: string; kind: string; title: string;
 depth: number }
 export type IndexReport = { indexed: number; removed: number; problem_count: number }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+export type Lens = { name: string; filters: Filters; view: string }
 /**
  * Typed, annotated edge (§5.6). Field order is the canonical frontmatter order.
  */
@@ -225,6 +270,15 @@ file_path: string; node_id: string | null }
 export type ProblemCode = "E_YAML_PARSE" | "E_KIND" | "E_FIELD" | "E_DATE_INVARIANT" | "E_EDTF" | "E_RELATION_KIND" | "E_DUP_DIRECTION" | "E_LINK_DANGLING" | "E_SLUG_DUP" | "W_ASSET_MISSING"
 export type ProblemsUpdated = { error_count: number; warning_count: number }
 export type Relation = "causes" | "influences" | "supports" | "contradicts" | "mentions" | "involves" | "part_of" | "responds_to" | "concerns" | "related_to"
+export type RenameReport = { old_id: string; new_id: string; 
+/**
+ * Count of individual references rewritten across referrer files (SD-5.6).
+ */
+refs_rewritten: number; 
+/**
+ * Referrer files whose frontmatter was rewritten (excludes the renamed file).
+ */
+files_touched: string[] }
 /**
  * One edge as the Detail panel renders it: the other endpoint resolved to a
  * title when it exists (SD-7.2 get_node).
@@ -234,6 +288,12 @@ export type ResolvedLink = { other_id: string;
  * None = dangling target.
  */
 other_title: string | null; other_kind: string | null; relation: string; role: string | null; confidence: string | null; note: string | null; sources: string[] }
+/**
+ * One vault-wide full-text search hit (SD-6.3). `score` is the raw bm25
+ * value (more negative = more relevant) — exposed for tests/debugging, not
+ * meant to be shown to the user.
+ */
+export type SearchHit = { id: string; kind: string; title: string; snippet: string; score: number }
 export type Severity = "error" | "warning"
 /**
  * One drawable mark. Lean by design — the timeline renders thousands, so this

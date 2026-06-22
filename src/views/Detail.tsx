@@ -1,13 +1,23 @@
-import { useNode, useDelete } from "../api/hooks";
+import { useState } from "react";
+import { useNode, useDelete, useRename } from "../api/hooks";
 import { useUi } from "../stores/ui";
 import { NodeGlyph } from "../components/NodeGlyph";
 import { MiniGraph } from "../components/MiniGraph";
+import { Markdown } from "../components/Markdown";
 import type { EditingKind } from "../stores/ui";
 import type { ResolvedLink } from "../bindings";
 
 const KIND_LABELS: Record<string, string> = {
   event: "Event", document: "Document", entity: "Entity", concept: "Concept", claim: "Claim",
 };
+
+/** Human-readable message for a rename failure (ApiError envelope). */
+function slugConflictMessage(err: unknown): string {
+  const e = err as { code?: string; data?: { id?: string; message?: string } } | null;
+  if (e?.code === "slug_conflict") return `"${e.data?.id}" already exists — pick another id.`;
+  if (e?.code === "io") return e.data?.message ?? "Rename failed.";
+  return "Rename failed.";
+}
 const CONF_COLORS: Record<string, string> = {
   established: "var(--c-supports)",
   likely: "var(--c-involves)",
@@ -130,8 +140,19 @@ export function Detail() {
   const detailWidth = useUi((s) => s.detailWidth);
   const { data: node } = useNode(selectedId);
   const del = useDelete();
+  const rename = useRename();
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   if (!selectedId || !node) return null;
+
+  const submitRename = () => {
+    const newId = (renaming ?? "").trim();
+    if (!newId || newId === node.id) { setRenaming(null); return; }
+    rename.mutate(
+      { id: node.id, newId },
+      { onSuccess: (report) => { setRenaming(null); select(report.new_id); } },
+    );
+  };
 
   const fm = (node.frontmatter ?? {}) as Record<string, unknown>;
   const confidence = fm.confidence as string | undefined;
@@ -148,11 +169,11 @@ export function Detail() {
 
   return (
     <aside style={{
-      position: "absolute", right: 0, top: 0, bottom: 0,
+      position: "absolute", top: 0, right: 0, bottom: 0, zIndex: 20,
       width: detailWidth,
       borderLeft: "1px solid var(--line)",
       boxShadow: "-8px 0 32px var(--shadow)",
-      background: "var(--surface)", display: "flex", flexDirection: "column", zIndex: 10,
+      background: "var(--surface)", display: "flex", flexDirection: "column",
     }}>
       {/* Header */}
       <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
@@ -177,7 +198,9 @@ export function Detail() {
 
       {/* Scrollable body */}
       <div style={{ flex: 1, overflow: "auto", padding: "18px 16px" }}>
-        <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.01em", lineHeight: 1.25, color: "var(--ink)", marginBottom: 8 }}>
+        <MiniGraph nodeId={node.id} />
+
+        <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.01em", lineHeight: 1.25, color: "var(--ink)", marginBottom: 8, marginTop: 16 }}>
           {node.title}
         </div>
 
@@ -227,9 +250,10 @@ export function Detail() {
         )}
 
         {node.body && (
-          <div style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 18, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>
-            {node.body}
-          </div>
+          <Markdown
+            text={node.body}
+            style={{ fontSize: 13, color: "var(--ink-2)", marginBottom: 18, lineHeight: 1.55 }}
+          />
         )}
 
         {outGroups.length > 0 && (
@@ -277,8 +301,6 @@ export function Detail() {
           </>
         )}
 
-        <MiniGraph nodeId={node.id} />
-
         {node.entities.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 }}>
             {node.entities.map((t) => (
@@ -291,20 +313,62 @@ export function Detail() {
       </div>
 
       {/* Footer */}
-      <div style={{ flexShrink: 0, display: "flex", gap: 8, padding: "12px 16px", borderTop: "1px solid var(--line)" }}>
-        <button
-          onClick={() => openEdit(node.kind as EditingKind, node.id)}
-          style={{ flex: 1, height: 36, border: "1px solid var(--line)", borderRadius: 9, background: "var(--surface)", color: "var(--ink)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
-        >
-          Edit node
-        </button>
-        <button
-          onClick={() => { del.mutate(node.id); select(null); }}
-          style={{ height: 36, padding: "0 14px", border: "1px solid var(--line)", borderRadius: 9, background: "transparent", color: "var(--c-claim)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
-        >
-          Delete
-        </button>
-      </div>
+      {renaming !== null ? (
+        <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", gap: 8, padding: "12px 16px", borderTop: "1px solid var(--line)" }}>
+          <div style={{ fontSize: 11, color: "var(--ink-3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+            Rename id <span style={{ fontFamily: "'JetBrains Mono', monospace" }}>{node.id}</span> — rewrites all references
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              autoFocus
+              value={renaming}
+              onChange={(e) => setRenaming(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") submitRename(); if (e.key === "Escape") setRenaming(null); }}
+              placeholder="new-slug"
+              style={{ flex: 1, height: 36, padding: "0 10px", border: "1px solid var(--line)", borderRadius: 9, background: "var(--surface-2)", color: "var(--ink)", fontFamily: "'JetBrains Mono', monospace", fontSize: 13 }}
+            />
+            <button
+              onClick={submitRename}
+              disabled={rename.isPending}
+              style={{ height: 36, padding: "0 14px", border: "1px solid var(--accent)", borderRadius: 9, background: "var(--accent)", color: "var(--accent-ink)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+            >
+              {rename.isPending ? "…" : "Rename"}
+            </button>
+            <button
+              onClick={() => setRenaming(null)}
+              style={{ height: 36, padding: "0 12px", border: "1px solid var(--line)", borderRadius: 9, background: "transparent", color: "var(--ink-2)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+            >
+              Cancel
+            </button>
+          </div>
+          {rename.isError && (
+            <div style={{ fontSize: 12, color: "var(--c-claim)" }}>
+              {slugConflictMessage(rename.error)}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ flexShrink: 0, display: "flex", gap: 8, padding: "12px 16px", borderTop: "1px solid var(--line)" }}>
+          <button
+            onClick={() => openEdit(node.kind as EditingKind, node.id)}
+            style={{ flex: 1, height: 36, border: "1px solid var(--line)", borderRadius: 9, background: "var(--surface)", color: "var(--ink)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+          >
+            Edit node
+          </button>
+          <button
+            onClick={() => setRenaming(node.id)}
+            style={{ height: 36, padding: "0 14px", border: "1px solid var(--line)", borderRadius: 9, background: "var(--surface)", color: "var(--ink)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+          >
+            Rename
+          </button>
+          <button
+            onClick={() => { del.mutate(node.id); select(null); }}
+            style={{ height: 36, padding: "0 14px", border: "1px solid var(--line)", borderRadius: 9, background: "transparent", color: "var(--c-claim)", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

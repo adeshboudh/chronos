@@ -2,18 +2,59 @@ import { useEffect, useRef } from "react";
 import type { GraphNode, GraphEdge } from "../bindings";
 import { createSimulation, type SimNode } from "./forceSim";
 import { screenToGraph, hitTestNode, neighborSet, fadeOpacity, kindMatches, type Vec2 } from "./canvasMath";
+import { IconMaximize } from "../components/icons";
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 1.12;
 const DRAG_THRESHOLD = 3; // px — below this, a pointerdown/up is a click, not a pan
-const PAN_TO_FRAMES = 20;
+const PAN_TO_MS = 420; // time-based (not frame-count) so speed is independent of refresh rate
+function easeOutCubic(t: number): number {
+  return 1 - (1 - t) ** 3;
+}
 const NODE_R = 6;
 const NODE_R_COMPACT = 4;
+const LABEL_FADE_OUT_ZOOM = 1; // below this zoom: labels invisible
+const LABEL_FULL_ZOOM = 2;     // above this zoom: labels at full opacity
 
 interface Pan {
   x: number;
   y: number;
+}
+
+// Rounded rect via arcTo — ctx.roundRect is unsupported in older WebKitGTK
+// (Linux Tauri webview) and throws, which would abort the whole draw frame.
+function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rad: number) {
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawNodeShape(ctx: CanvasRenderingContext2D, kind: string, x: number, y: number, r: number) {
+  ctx.beginPath();
+  switch (kind) {
+    case "document":
+      roundedRectPath(ctx, x - r, y - r, r * 2, r * 2, 2);
+      break;
+    case "entity":
+      ctx.moveTo(x, y - r * 1.3);
+      ctx.lineTo(x + r * 1.1, y + r * 0.9);
+      ctx.lineTo(x - r * 1.1, y + r * 0.9);
+      ctx.closePath();
+      break;
+    case "claim":
+      ctx.moveTo(x, y - r * 1.2);
+      ctx.lineTo(x + r * 1.1, y);
+      ctx.lineTo(x, y + r * 1.2);
+      ctx.lineTo(x - r * 1.1, y);
+      ctx.closePath();
+      break;
+    default: // event, concept, unknown
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
 }
 
 function cssColor(canvas: HTMLCanvasElement, token: string, fallback: string): string {
@@ -32,7 +73,7 @@ export function GraphCanvas({
   nodes: GraphNode[];
   edges: GraphEdge[];
   focusId?: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
   compact?: boolean;
   /** Active kind filter — null means no filter (everything shown full opacity). */
   visibleKinds?: ReadonlySet<string> | null;
@@ -46,7 +87,7 @@ export function GraphCanvas({
   const panRef = useRef<Pan>({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number; moved: boolean } | null>(null);
   const dragNodeRef = useRef<{ id: string; startX: number; startY: number; moved: boolean } | null>(null);
-  const panToRef = useRef<{ x0: number; y0: number; x1: number; y1: number; frame: number } | null>(null);
+  const panToRef = useRef<{ x0: number; y0: number; targetId: string; start: number } | null>(null);
   const rafRef = useRef(0);
 
   // (Re)build the simulation whenever the input graph changes. d3 keeps it
@@ -65,14 +106,12 @@ export function GraphCanvas({
   // mode has no camera to move).
   useEffect(() => {
     if (compact || !focusId) return;
-    const target = nodeMapRef.current.get(focusId);
-    if (!target) return;
+    if (!nodeMapRef.current.has(focusId)) return;
     panToRef.current = {
       x0: panRef.current.x,
       y0: panRef.current.y,
-      x1: target.x ?? 0,
-      y1: target.y ?? 0,
-      frame: 0,
+      targetId: focusId,
+      start: performance.now(),
     };
   }, [focusId, compact]);
 
@@ -103,9 +142,11 @@ export function GraphCanvas({
 
       const pt = panToRef.current;
       if (pt) {
-        pt.frame += 1;
-        const t = Math.min(1, pt.frame / PAN_TO_FRAMES);
-        panRef.current = { x: pt.x0 + (pt.x1 - pt.x0) * t, y: pt.y0 + (pt.y1 - pt.y0) * t };
+        const target = nodeMapRef.current.get(pt.targetId);
+        const x1 = target?.x ?? pt.x0;
+        const y1 = target?.y ?? pt.y0;
+        const t = easeOutCubic(Math.min(1, (performance.now() - pt.start) / PAN_TO_MS));
+        panRef.current = { x: pt.x0 + (x1 - pt.x0) * t, y: pt.y0 + (y1 - pt.y0) * t };
         if (t >= 1) panToRef.current = null;
       }
 
@@ -119,6 +160,8 @@ export function GraphCanvas({
       const nodeMap = nodeMapRef.current;
       const neighbors = neighborSet(focusId, edges);
       const r = compact ? NODE_R_COMPACT : NODE_R;
+      const zoom = zoomRef.current;
+      const labelAlpha = Math.max(0, Math.min(1, (zoom - LABEL_FADE_OUT_ZOOM) / (LABEL_FULL_ZOOM - LABEL_FADE_OUT_ZOOM)));
       const colorCache = new Map<string, string>();
       const accentColor = cssColor(canvas, "--accent", "#888");
       const relColor = (relation: string) => {
@@ -149,16 +192,39 @@ export function GraphCanvas({
         if (n.x == null || n.y == null) continue;
         const isFocus = n.id === focusId;
         const filterFade = kindMatches(n.kind, visibleKinds) ? 1 : 0.25;
-        ctx.globalAlpha = fadeOpacity(n.id, focusId, neighbors) * filterFade;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, isFocus ? r + 3 : r, 0, Math.PI * 2);
-        ctx.fillStyle = surfaceColor;
-        ctx.fill();
-        ctx.strokeStyle = isFocus ? accentColor : inkColor;
-        ctx.lineWidth = isFocus ? 2 : 1;
-        ctx.stroke();
+        const nodeFade = fadeOpacity(n.id, focusId, neighbors) * filterFade;
+        const kindColor = cssColor(canvas, `--c-${n.kind}`, accentColor);
 
-        if (!compact) {
+        // focus halo behind the shape
+        if (isFocus) {
+          ctx.globalAlpha = nodeFade * 0.22;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, r + 5, 0, Math.PI * 2);
+          ctx.fillStyle = accentColor;
+          ctx.fill();
+        }
+
+        ctx.globalAlpha = nodeFade;
+        drawNodeShape(ctx, n.kind, n.x, n.y, r);
+
+        if (n.kind === "concept") {
+          ctx.fillStyle = surfaceColor;
+          ctx.fill();
+          ctx.strokeStyle = isFocus ? accentColor : kindColor;
+          ctx.lineWidth = isFocus ? 2.5 : 1.5;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = kindColor;
+          ctx.fill();
+          if (isFocus) {
+            ctx.strokeStyle = accentColor;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+
+        if (!compact && labelAlpha > 0) {
+          ctx.globalAlpha = nodeFade * labelAlpha;
           ctx.fillStyle = inkColor;
           ctx.font = "11px sans-serif";
           ctx.textAlign = "center";
@@ -177,14 +243,23 @@ export function GraphCanvas({
     };
   }, [edges, focusId, compact, visibleKinds]);
 
-  function onWheel(e: React.WheelEvent) {
-    if (compact) return;
-    e.preventDefault();
-    zoomRef.current = Math.min(
-      MAX_ZOOM,
-      Math.max(MIN_ZOOM, e.deltaY < 0 ? zoomRef.current * ZOOM_STEP : zoomRef.current / ZOOM_STEP),
-    );
-  }
+  // React's onWheel is passive in React 17+; e.preventDefault() would be ignored,
+  // causing the browser/parent to scroll instead of the canvas zooming. Native
+  // listener with { passive: false } is required.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomRef.current = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, e.deltaY < 0 ? zoomRef.current * ZOOM_STEP : zoomRef.current / ZOOM_STEP),
+      );
+    };
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, []);
 
   // Screen (CSS px, canvas-relative) → graph-space point, given the current pan/zoom.
   function eventToGraphPoint(e: { clientX: number; clientY: number }): Vec2 | null {
@@ -203,17 +278,16 @@ export function GraphCanvas({
   }
 
   function onPointerDown(e: React.PointerEvent) {
-    if (!compact) {
-      const pt = eventToGraphPoint(e);
-      const hit = pt && hitNodeAt(pt);
-      if (hit) {
-        // Don't pin yet — a plain click (no movement) should still select.
-        // Pinning/reheating only kicks in once onPointerMove sees real drag.
-        dragNodeRef.current = { id: hit, startX: e.clientX, startY: e.clientY, moved: false };
-        (e.target as Element).setPointerCapture?.(e.pointerId);
-        return;
-      }
+    const pt = eventToGraphPoint(e);
+    const hit = pt && hitNodeAt(pt);
+    if (hit) {
+      // Don't pin yet — a plain click (no movement) should still select.
+      // Pinning/reheating only kicks in once onPointerMove sees real drag.
+      dragNodeRef.current = { id: hit, startX: e.clientX, startY: e.clientY, moved: false };
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      return;
     }
+    panToRef.current = null; // manual pan overrides any in-flight pan-to-focus animation
     dragRef.current = { startX: e.clientX, startY: e.clientY, panX: panRef.current.x, panY: panRef.current.y, moved: false };
     (e.target as Element).setPointerCapture?.(e.pointerId);
   }
@@ -242,7 +316,6 @@ export function GraphCanvas({
     const dyPx = e.clientY - d.startY;
     if (!d.moved && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
     d.moved = true;
-    if (compact) return; // track "moved" to suppress click-after-drag, but never pan
     const upp = 1 / zoomRef.current;
     panRef.current = { x: d.panX - dxPx * upp, y: d.panY - dyPx * upp };
   }
@@ -270,6 +343,7 @@ export function GraphCanvas({
     const pt = eventToGraphPoint(e);
     const hit = pt && hitNodeAt(pt);
     if (hit) onSelect(hit);
+    else if (!compact) onSelect(null); // blank-canvas click deselects (full Graph view only)
   }
 
   function onPointerLeave() {
@@ -279,17 +353,37 @@ export function GraphCanvas({
     if (nd?.moved) releasePinnedNode(nd.id);
   }
 
+  // Reset camera (zoom + pan) to the default framing. Read by the draw loop
+  // each frame, so the change is visible on the next paint.
+  function resetView() {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    panToRef.current = null;
+  }
+
   return (
-    <div ref={containerRef} style={{ width: "100%", height: "100%", position: "relative" }}>
+    <div ref={containerRef} style={{ flex: 1, minHeight: 0, width: "100%", position: "relative" }}>
       <canvas
         ref={canvasRef}
-        onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerLeave}
-        style={{ display: "block", width: "100%", height: "100%", userSelect: "none", cursor: compact ? "default" : "grab" }}
+        style={{ display: "block", width: "100%", height: "100%", userSelect: "none", touchAction: "none", cursor: "grab" }}
       />
+      <button
+        onClick={resetView}
+        title="Reset view"
+        style={{
+          position: "absolute", bottom: 8, right: 8,
+          width: compact ? 24 : 28, height: compact ? 24 : 28,
+          display: "flex", alignItems: "center", justifyContent: "center",
+          border: "1px solid var(--line)", borderRadius: 6,
+          background: "var(--surface)", color: "var(--ink-2)", cursor: "pointer",
+        }}
+      >
+        <IconMaximize size={compact ? 12 : 13} />
+      </button>
     </div>
   );
 }

@@ -16,12 +16,20 @@
   "bundle": {
     "active": true,
     "targets": ["appimage", "deb"],
+    "category": "Productivity",
+    "shortDescription": "Local-first temporal knowledge maps",
+    "longDescription": "Chronos builds temporal knowledge maps: documents, articles, and papers anchored to events on a timeline, connected through typed causal/relational edges, with claims tracked against supporting and contradicting evidence. Fully offline, single-user.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"]
+      }
+    }
   }
 }
