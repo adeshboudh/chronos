@@ -307,6 +307,7 @@ export function Timeline() {
       edges: sc.edges,
       nodePos: sc.nodePos,
       edgeDash: EDGE_DASH,
+      hoveredId: null, connect: null,
     });
     fps.current.tick();
     if (SHOW_FPS) setFpsValue(Math.round(fps.current.value));

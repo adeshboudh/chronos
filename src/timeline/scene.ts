@@ -18,6 +18,7 @@ export const ERA_LANE_H = 24;
 export const ERA_TOP = 14;
 export const CLAIM_TOP_OFFSET = 43;
 export const CLAIM_LANE_H = 16;
+export const HANDLE_R = 5;
 
 /** Span render width, clamped to [CHIP_MIN_W, CHIP_MAX_W]; never below the floor
  *  even when a neighbour crowds it, so chip widths stay consistent across zooms. */
@@ -72,6 +73,7 @@ export interface HitRect {
   w: number;
   h: number;
   draggable?: boolean; // below-axis chips/lifespans can be lane-dragged
+  handle?: boolean; // the connect-handle hit for a hovered chip (id = chip id)
 }
 
 export interface SceneInput {
@@ -98,6 +100,8 @@ export interface SceneInput {
   edges: SceneEdge[];
   nodePos: Record<string, { cx: number; cy: number }>;
   edgeDash: Record<string, string>;
+  hoveredId: string | null; // chip currently hovered → draw its connect handle
+  connect: { fromId: string; toX: number; toY: number } | null; // live drag rubber-band (screen space)
 }
 
 const FONT = "12px 'JetBrains Mono', ui-monospace, monospace";
@@ -449,6 +453,42 @@ export function drawScene(s: SceneInput): HitRect[] {
   }
   ctx.globalAlpha = 1;
   ctx.setLineDash([]);
+
+  // ── connect handle (hovered chip) ───────────────────────────────────────────
+  if (s.hoveredId) {
+    const a = live[s.hoveredId] ?? s.nodePos[s.hoveredId];
+    if (a) {
+      const hx = a.cx + ox;
+      const hy = a.cy;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = colors.accent;
+      ctx.strokeStyle = colors.surface;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(hx, hy, HANDLE_R, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // hit is in layout space (hitTest subtracts offset), so store a.cx not hx.
+      hits.push({ id: s.hoveredId, x: a.cx - HANDLE_R, y: a.cy - HANDLE_R, w: HANDLE_R * 2, h: HANDLE_R * 2, handle: true });
+    }
+  }
+
+  // ── connect rubber-band (active drag) ───────────────────────────────────────
+  if (s.connect) {
+    const a = live[s.connect.fromId] ?? s.nodePos[s.connect.fromId];
+    if (a) {
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = colors.accent;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(a.cx + ox, a.cy);
+      ctx.lineTo(s.connect.toX, s.connect.toY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  ctx.globalAlpha = 1;
 
   return hits;
 }
