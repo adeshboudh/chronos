@@ -94,6 +94,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::rename_node,
             commands::attach_file,
             commands::search,
+            commands::relations_for_pair,
             commands::lens_list,
             commands::lens_save,
             commands::lens_delete,

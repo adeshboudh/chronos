@@ -129,6 +129,21 @@ impl Relation {
             Relation::RelatedTo => true,
         }
     }
+
+    /// Every relation variant, for callers that need to enumerate the set
+    /// (e.g. computing the valid relations for a node-kind pair).
+    pub const ALL: [Relation; 10] = [
+        Relation::Causes,
+        Relation::Influences,
+        Relation::Supports,
+        Relation::Contradicts,
+        Relation::Mentions,
+        Relation::Involves,
+        Relation::PartOf,
+        Relation::RespondsTo,
+        Relation::Concerns,
+        Relation::RelatedTo,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -1054,5 +1069,14 @@ mod tests {
             extra: Default::default(),
         });
         assert_eq!(d.slug_source(), "Rome fell due to overextension");
+    }
+
+    #[test]
+    fn relation_all_lists_every_variant() {
+        use Relation::*;
+        assert_eq!(Relation::ALL.len(), 10);
+        for r in [Causes, Influences, Supports, Contradicts, Mentions, Involves, PartOf, RespondsTo, Concerns, RelatedTo] {
+            assert!(Relation::ALL.contains(&r), "{:?} missing from ALL", r);
+        }
     }
 }

@@ -120,6 +120,9 @@ async search(query: string, kinds: string[] | null, limit: number | null) : Prom
     else return { status: "error", error: e  as any };
 }
 },
+async relationsForPair(from: string, to: string) : Promise<string[]> {
+    return await TAURI_INVOKE("relations_for_pair", { from, to });
+},
 async lensList() : Promise<Result<Lens[], ApiError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("lens_list") };

@@ -97,6 +97,21 @@ pub fn search_impl(
     Ok(index.search(&query, kinds.as_deref(), limit)?)
 }
 
+/// Wire names of every relation valid for the (from_kind, to_kind) pair
+/// (single source of truth for the timeline connect popup). Unknown kinds
+/// yield an empty list — never a panic. `related_to` is always present for any
+/// valid pair, so the popup never dead-ends.
+pub fn relations_for_pair_impl(from: &str, to: &str) -> Vec<String> {
+    let (Some(from), Some(to)) = (Kind::from_str(from), Kind::from_str(to)) else {
+        return vec![];
+    };
+    chronos_core::model::Relation::ALL
+        .iter()
+        .filter(|r| r.allowed(from, to))
+        .map(|r| r.as_str().to_string())
+        .collect()
+}
+
 // ── lens inner fns (SD-8.6) ───────────────────────────────────────────────────
 
 pub fn lens_list_impl(h: &VaultHandle) -> Result<Vec<Lens>, ApiError> {
@@ -541,6 +556,12 @@ pub fn search(
     search_impl(&h, query, kinds, limit)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn relations_for_pair(from: String, to: String) -> Vec<String> {
+    relations_for_pair_impl(&from, &to)
+}
+
 // ── tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -972,5 +993,24 @@ mod tests {
         let g = full_graph_impl(&h).unwrap();
         assert_eq!(g.nodes.len(), 2);
         assert_eq!(g.edges.len(), 1);
+    }
+
+    #[test]
+    fn relations_for_pair_returns_valid_set_with_related_to_floor() {
+        // Document → Event: supports, contradicts, responds_to, related_to
+        let mut got = relations_for_pair_impl("document", "event");
+        got.sort();
+        assert_eq!(got, vec!["contradicts", "related_to", "responds_to", "supports"]);
+
+        // Event → Entity: involves, related_to
+        let mut got = relations_for_pair_impl("event", "entity");
+        got.sort();
+        assert_eq!(got, vec!["involves", "related_to"]);
+
+        // Entity → Entity: only related_to (the floor)
+        assert_eq!(relations_for_pair_impl("entity", "entity"), vec!["related_to"]);
+
+        // Unknown kind → empty (no panic)
+        assert!(relations_for_pair_impl("bogus", "event").is_empty());
     }
 }
