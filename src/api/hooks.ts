@@ -187,6 +187,30 @@ export function useSearch(query: string, kinds?: string[]) {
   });
 }
 
+export function useRelationsForPair(from: string | null, to: string | null) {
+  return useQuery({
+    queryKey: ["relationsForPair", from, to],
+    queryFn: () => commands.relationsForPair(from!, to!),
+    enabled: !!from && !!to,
+  });
+}
+
+export function useAddLink() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { fromId: string; toId: string; relation: string; confidence: string | null }) =>
+      unwrap(commands.addLink(vars.fromId, vars.toId, vars.relation, vars.confidence)),
+    onSuccess: (detail: NodeDetail) => {
+      qc.setQueryData(keys.node(detail.id), detail);
+      qc.invalidateQueries({ queryKey: ["list"] });
+      qc.invalidateQueries({ queryKey: ["timeline"] });
+      qc.invalidateQueries({ queryKey: ["fullGraph"] });
+      qc.invalidateQueries({ queryKey: ["localGraph"] });
+      qc.invalidateQueries({ queryKey: ["topConnected"] });
+    },
+  });
+}
+
 export function useLenses() {
   return useQuery({
     queryKey: ["lenses"],
