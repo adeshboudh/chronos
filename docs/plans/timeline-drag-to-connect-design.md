@@ -105,30 +105,45 @@ where `a` is the drag-source chip and `b` is the drop-target chip.
 
 ## Persistence
 
-On confirm:
+A dedicated backend command writes the edge — *not* a frontend Draft
+reconstruction. `upsert_node` requires a complete `Draft` (every required field
+per kind), so reusing it would force the frontend to losslessly rebuild a Draft
+from `NodeDetail`, risking silent loss of any field the Draft type doesn't
+model. The backend already has the full `Node` model with a lossless
+`write_node` round-trip, so the write stays server-side:
 
-1. Resolve `{ fromId, toId }` via `resolveEdge`.
-2. `getNode(fromId)` to load its current detail.
-3. Append `{ to: toId, relation, confidence }` to its outbound links.
-4. `useUpsert` the from-side node.
+```
+add_link(from_id, to_id, relation, confidence) -> NodeDetail
+```
 
-This reuses the entire existing write path: write mutex, atomic
-temp-file-and-persist, incremental reindex, and the `vault_changed` event that
-refreshes the timeline. If validation rejects the write (e.g. the inverse edge
-already exists — storing both directions of one fact is illegal per vision §5),
-the error is surfaced **inline in the popup** and no edge is written.
+`add_link_impl` mirrors `attach_file_impl` exactly: under the write mutex, read
+the from-side `Node` from its file, push the `Link`, `write_node`,
+`incremental()` reindex, re-`assemble` the detail, emit `vault_changed`. The
+frontend resolves `{ from_id, to_id }` via `resolveEdge` and calls this with the
+chosen relation + confidence.
+
+Validation: `add_link_impl` runs `validate_node` on the mutated from-side node
+(file-local rules — relation valid for the from-kind, no exact duplicate link in
+the same file) and blocks on errors (`ApiError::Validation`), surfaced inline in
+the popup. The cross-file inverse-edge case (the same fact stored in both
+directions across two files) is an **index-time Problems-panel warning**, the
+same as everywhere else in the app — not a write blocker — because a single-file
+write cannot see the other file's links. An exact duplicate of an existing link
+on the same from-node is a no-op (returns the current detail unchanged).
 
 ## Backend
 
-New read-only command, exposed through bindings:
+Two new commands, exposed through bindings:
 
 ```
-relations_for_pair(from: Kind, to: Kind) -> Vec<String>
+relations_for_pair(from: Kind, to: Kind) -> Vec<String>   // read-only
+add_link(from_id, to_id, relation, confidence) -> NodeDetail   // mutating
 ```
 
-Returns the wire names of every relation `r` where `r.allowed(from, to)`. The
-popup calls this for the resolved (source, target) kind pair. Single source of
-truth — the frontend never mirrors the rule table.
+`relations_for_pair` returns the wire names of every relation `r` where
+`r.allowed(from, to)`. The popup calls it for the resolved (source, target) kind
+pair. Single source of truth — the frontend never mirrors the rule table.
+`add_link` is described under Persistence.
 
 EditModal's existing `allowed_from` TS mirror is left as-is: it is file-local
 and from-side only (it cannot know a target's kind until a slug is typed), so it
@@ -136,11 +151,12 @@ serves a different need and does not duplicate this command.
 
 ## Touched files
 
-- `crates/chronos-core/src/model.rs` — none (rules already exist); possibly a
-  helper to enumerate relations for a pair.
-- `src-tauri/src/commands.rs`, `main.rs` — `relations_for_pair` command +
-  registration.
+- `crates/chronos-core/src/model.rs` — `Relation::ALL` const; `Node::links_mut`
+  accessor (the rules `allowed`/`allowed_from` already exist).
+- `src-tauri/src/commands.rs`, `main.rs` — `relations_for_pair` + `add_link`
+  commands + registration.
 - `src/bindings.ts` — regenerated (`make bindings`).
+- `src/api/hooks.ts` — `useRelationsForPair`, `useAddLink`.
 - `src/timeline/scene.ts` — draw the hover handle and rubber-band line; return
   the handle as a `HitRect` variant.
 - `src/views/Timeline.tsx` — hover hit-test (new pointermove-without-press
