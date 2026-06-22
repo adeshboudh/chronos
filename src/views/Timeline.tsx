@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUi } from "../stores/ui";
-import { useTimeline, useListNodes, useNode } from "../api/hooks";
+import { useTimeline, useListNodes, useNode, useAddLink } from "../api/hooks";
+import { resolveEdge } from "../timeline/edge";
+import { ConnectPopup } from "../components/ConnectPopup";
 import type { Viewport } from "../timeline/types";
 import { quantizeWindow, zoomAt, dayToX } from "../timeline/viewport";
 import { buildDomLayout } from "../timeline/domLayout";
@@ -252,17 +254,28 @@ export function Timeline() {
     };
   }, [theme]);
 
+  const hoveredRef = useRef<string | null>(null);       // chip under cursor (no press)
+  const connectRef = useRef<{ fromId: string; fromKind: string; toX: number; toY: number } | null>(null);
+
   // Latest scene inputs, read by the stable draw fn (so the imperative drag loop
   // always sees current data without recreating the callback).
   const sceneRef = useRef({
     layout, lifespans, ticks, nodePos, edges: selectionEdges,
     selectedId, dim: dimOpacity, axisY, eraStripH, size,
     stream: timelineMode === "stream", laneOverride: chipLaneOverrides,
+    hoveredId: hoveredRef.current,
+    connect: connectRef.current
+      ? { fromId: connectRef.current.fromId, toX: connectRef.current.toX, toY: connectRef.current.toY }
+      : null,
   });
   sceneRef.current = {
     layout, lifespans, ticks, nodePos, edges: selectionEdges,
     selectedId, dim: dimOpacity, axisY, eraStripH, size,
     stream: timelineMode === "stream", laneOverride: chipLaneOverrides,
+    hoveredId: hoveredRef.current,
+    connect: connectRef.current
+      ? { fromId: connectRef.current.fromId, toX: connectRef.current.toX, toY: connectRef.current.toY }
+      : null,
   };
   // Live chip lane-drag (imperative — read by drawAll, not React state).
   const chipDrag = useRef<{ id: string; y: number; startY: number } | null>(null);
@@ -307,7 +320,8 @@ export function Timeline() {
       edges: sc.edges,
       nodePos: sc.nodePos,
       edgeDash: EDGE_DASH,
-      hoveredId: null, connect: null,
+      hoveredId: sc.hoveredId,
+      connect: sc.connect,
     });
     fps.current.tick();
     if (SHOW_FPS) setFpsValue(Math.round(fps.current.value));
@@ -329,6 +343,11 @@ export function Timeline() {
   // ── interaction ─────────────────────────────────────────────────────────────
   // A press starts undecided; the FIRST move picks the gesture: vertical drag on a
   // draggable chip → lane reorder, anything else → pan. A tap (no move) → select.
+  const addLink = useAddLink();
+  const [popup, setPopup] = useState<
+    | { x: number; y: number; aKind: string; aId: string; bKind: string; bId: string; error: string | null }
+    | null
+  >(null);
   const press = useRef<{ x: number; y: number; offset: number; hit: HitRect | null } | null>(null);
   const mode = useRef<"none" | "pan" | "chip">("none");
   const drag = useRef<{ startX: number; startOffset: number; lastOffset: number } | null>(null);
@@ -435,15 +454,56 @@ export function Timeline() {
     animRaf.current = requestAnimationFrame(tick);
   };
 
+  const kindOf = useCallback((id: string): string | null => {
+    const m = data?.marks.find((mk) => mk.id === id);
+    if (m) return m.kind;
+    const en = entityList?.items.find((x) => x.id === id);
+    return en ? en.kind : null;
+  }, [data, entityList]);
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     const rect = containerRef.current?.getBoundingClientRect();
-    const hit = rect ? hitTest(hitsRef.current, e.clientX - rect.left, e.clientY - rect.top, panOffsetPx) : null;
+    const sx = rect ? e.clientX - rect.left : e.clientX;
+    const sy = rect ? e.clientY - rect.top : e.clientY;
+    const hit = rect ? hitTest(hitsRef.current, sx, sy, panOffsetPx) : null;
+    // handle press → start a connect drag (4th gesture)
+    if (hit?.handle) {
+      const fromKind = kindOf(hit.id);
+      if (fromKind) {
+        connectRef.current = { fromId: hit.id, fromKind, toX: sx, toY: sy };
+        mode.current = "none"; // not pan/chip; connect is tracked via connectRef
+        press.current = null;
+        setDragging(true);
+        drawAll(panOffsetPx);
+        return;
+      }
+    }
     press.current = { x: e.clientX, y: e.clientY, offset: panOffsetPx, hit };
     mode.current = "none";
     dragMoved.current = false;
   };
   const onPointerMove = (e: React.PointerEvent) => {
+    if (!press.current && !connectRef.current) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const hit = rect ? hitTest(hitsRef.current, e.clientX - rect.left, e.clientY - rect.top, panOffsetPx) : null;
+      // only chips/lifespans (draggable) get a handle; ignore clusters/handles themselves
+      const id = hit && hit.draggable ? hit.id : null;
+      if (id !== hoveredRef.current) {
+        hoveredRef.current = id;
+        drawAll(panOffsetPx);
+      }
+      return;
+    }
+    if (connectRef.current) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      connectRef.current.toX = rect ? e.clientX - rect.left : e.clientX;
+      connectRef.current.toY = rect ? e.clientY - rect.top : e.clientY;
+      if (panRaf.current == null) {
+        panRaf.current = requestAnimationFrame(() => { panRaf.current = null; drawAll(panOffsetPx); });
+      }
+      return;
+    }
     const p = press.current;
     if (!p) return;
     const dx = e.clientX - p.x;
@@ -492,6 +552,25 @@ export function Timeline() {
   // `allowTap` is false for cancel-style events (no reliable hit / intent).
   const commitGesture = (e: React.PointerEvent, allowTap: boolean) => {
     if (panRaf.current != null) { cancelAnimationFrame(panRaf.current); panRaf.current = null; }
+    if (connectRef.current) {
+      const c = connectRef.current;
+      connectRef.current = null;
+      setDragging(false);
+      try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      const rect = containerRef.current?.getBoundingClientRect();
+      const sx = rect ? e.clientX - rect.left : e.clientX;
+      const sy = rect ? e.clientY - rect.top : e.clientY;
+      const target = rect ? hitTest(hitsRef.current, sx, sy, panOffsetPx) : null;
+      // drop on empty / self / a handle-only hit → cancel
+      if (target && target.draggable && target.id !== c.fromId) {
+        const bKind = kindOf(target.id);
+        if (bKind) {
+          setPopup({ x: sx, y: sy, aKind: c.fromKind, aId: c.fromId, bKind, bId: target.id, error: null });
+        }
+      }
+      drawAll(panOffsetPx);
+      return;
+    }
     const p = press.current;
     const m = mode.current;
     press.current = null;
@@ -617,6 +696,28 @@ export function Timeline() {
         <div style={{ position: "absolute", right: 12, bottom: 10, fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--ink-3)", pointerEvents: "none" }}>
           {fpsValue} fps
         </div>
+      )}
+
+      {popup && (
+        <ConnectPopup
+          aKind={popup.aKind}
+          bKind={popup.bKind}
+          x={popup.x}
+          y={popup.y}
+          error={popup.error}
+          onCancel={() => setPopup(null)}
+          onConfirm={(relation, confidence) => {
+            const { fromId, toId } = resolveEdge(popup.aKind, popup.aId, popup.bKind, popup.bId, relation);
+            addLink.mutate(
+              { fromId, toId, relation, confidence },
+              {
+                onSuccess: () => setPopup(null),
+                onError: (err) =>
+                  setPopup((p) => (p ? { ...p, error: err instanceof Error ? err.message : String(err) } : p)),
+              },
+            );
+          }}
+        />
       )}
     </div>
   );
