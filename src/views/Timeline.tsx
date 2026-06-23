@@ -254,7 +254,6 @@ export function Timeline() {
     };
   }, [theme]);
 
-  const hoveredRef = useRef<string | null>(null);       // chip under cursor (no press)
   const connectRef = useRef<{ fromId: string; fromKind: string; toX: number; toY: number } | null>(null);
 
   // Latest scene inputs, read by the stable draw fn (so the imperative drag loop
@@ -263,7 +262,6 @@ export function Timeline() {
     layout, lifespans, ticks, nodePos, edges: selectionEdges,
     selectedId, dim: dimOpacity, axisY, eraStripH, size,
     stream: timelineMode === "stream", laneOverride: chipLaneOverrides,
-    hoveredId: hoveredRef.current,
     connect: connectRef.current
       ? { fromId: connectRef.current.fromId, toX: connectRef.current.toX, toY: connectRef.current.toY }
       : null,
@@ -272,7 +270,6 @@ export function Timeline() {
     layout, lifespans, ticks, nodePos, edges: selectionEdges,
     selectedId, dim: dimOpacity, axisY, eraStripH, size,
     stream: timelineMode === "stream", laneOverride: chipLaneOverrides,
-    hoveredId: hoveredRef.current,
     connect: connectRef.current
       ? { fromId: connectRef.current.fromId, toX: connectRef.current.toX, toY: connectRef.current.toY }
       : null,
@@ -320,7 +317,6 @@ export function Timeline() {
       edges: sc.edges,
       nodePos: sc.nodePos,
       edgeDash: EDGE_DASH,
-      hoveredId: sc.hoveredId,
       connect: sc.connect,
     });
     fps.current.tick();
@@ -487,17 +483,7 @@ export function Timeline() {
     dragMoved.current = false;
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!press.current && !connectRef.current) {
-      const rect = containerRef.current?.getBoundingClientRect();
-      const hit = rect ? hitTest(hitsRef.current, e.clientX - rect.left, e.clientY - rect.top, panOffsetPx) : null;
-      // only chips/lifespans (draggable) get a handle; ignore clusters/handles themselves
-      const id = hit && hit.draggable ? hit.id : null;
-      if (id !== hoveredRef.current) {
-        hoveredRef.current = id;
-        drawAll(panOffsetPx);
-      }
-      return;
-    }
+    if (!press.current && !connectRef.current) return;
     if (connectRef.current) {
       const rect = containerRef.current?.getBoundingClientRect();
       connectRef.current.toX = rect ? e.clientX - rect.left : e.clientX;

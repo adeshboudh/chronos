@@ -13,19 +13,25 @@ export const CHIP_LANE_H = 52;
 export const CHIP_H = 40;
 export const CHIP_W = 160; // point-chip width (also the resting doc/event chip width)
 export const CHIP_MIN_W = 60; // span floor — keeps glyph + start of label visible
-export const CHIP_MAX_W = 260; // span cap — long ranges don't sprawl across the canvas
 export const ERA_LANE_H = 24;
 export const ERA_TOP = 14;
 export const CLAIM_TOP_OFFSET = 43;
 export const CLAIM_LANE_H = 16;
 export const HANDLE_R = 5;
 
-/** Span render width, clamped to [CHIP_MIN_W, CHIP_MAX_W]; never below the floor
- *  even when a neighbour crowds it, so chip widths stay consistent across zooms. */
+/** Span render width follows the chip's actual date range in px (so it tracks
+ *  zoom), floored at CHIP_MIN_W; never below the floor even when a neighbour
+ *  crowds it, so chips stay legible at any zoom. */
 export function spanChipWidth(chip: { x: number; x1: number; nextX0?: number }): number {
-  const desired = Math.min(CHIP_MAX_W, Math.max(chip.x1 - chip.x, CHIP_MIN_W));
+  const desired = Math.max(chip.x1 - chip.x, CHIP_MIN_W);
   if (chip.nextX0 == null) return desired;
   return Math.max(CHIP_MIN_W, Math.min(desired, chip.nextX0 - chip.x - 2));
+}
+
+/** Point-chip (event/doc) render width grows to fit the title in full — never
+ *  truncated — floored at CHIP_W so it never shrinks below the resting size. */
+function pointChipWidth(ctx: CanvasRenderingContext2D, title: string): number {
+  return Math.max(CHIP_W, Math.ceil(ctx.measureText(title).width) + 34);
 }
 
 export interface LifeBar {
@@ -73,7 +79,7 @@ export interface HitRect {
   w: number;
   h: number;
   draggable?: boolean; // below-axis chips/lifespans can be lane-dragged
-  handle?: boolean; // the connect-handle hit for a hovered chip (id = chip id)
+  handle?: boolean; // the connect-handle hit for the selected chip (id = chip id)
 }
 
 export interface SceneInput {
@@ -100,7 +106,6 @@ export interface SceneInput {
   edges: SceneEdge[];
   nodePos: Record<string, { cx: number; cy: number }>;
   edgeDash: Record<string, string>;
-  hoveredId: string | null; // chip currently hovered → draw its connect handle
   connect: { fromId: string; toX: number; toY: number } | null; // live drag rubber-band (screen space)
 }
 
@@ -130,6 +135,8 @@ function glyph(ctx: CanvasRenderingContext2D, kind: string, cx: number, cy: numb
     ctx.lineTo(cx - s / 2, cy + s / 2);
     ctx.closePath();
     ctx.fill();
+  } else if (kind === "document") {
+    ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
   } else if (kind === "claim" || fuzzy) {
     ctx.translate(cx, cy);
     ctx.rotate(Math.PI / 4);
@@ -276,7 +283,7 @@ export function drawScene(s: SceneInput): HitRect[] {
     const col = chip.color || colors.kind[chip.kind] || colors.ink2;
     const alpha = s.dim(chip.id, chip.title);
     if (chip.isAbove) {
-      const w = chip.isSpan ? spanChipWidth(chip) : CHIP_W;
+      const w = chip.isSpan ? spanChipWidth(chip) : pointChipWidth(ctx, chip.title);
       const x = chip.x + ox;
       if (x + w < 0 || x > width) return;
       const lane = s.laneAnim?.[chip.id] ?? s.laneOverride[chip.id] ?? chip.lane;
@@ -310,7 +317,7 @@ export function drawScene(s: SceneInput): HitRect[] {
       return;
     }
     // below axis
-    const w = chip.isSpan ? spanChipWidth(chip) : CHIP_W;
+    const w = chip.isSpan ? spanChipWidth(chip) : pointChipWidth(ctx, chip.title);
     const x = chip.x + ox;
     if (x + w < 0 || x > width) return;
     const lane = s.laneAnim?.[chip.id] ?? s.laneOverride[chip.id] ?? chip.lane;
@@ -454,9 +461,9 @@ export function drawScene(s: SceneInput): HitRect[] {
   ctx.globalAlpha = 1;
   ctx.setLineDash([]);
 
-  // ── connect handle (hovered chip) ───────────────────────────────────────────
-  if (s.hoveredId) {
-    const a = live[s.hoveredId] ?? s.nodePos[s.hoveredId];
+  // ── connect handle (selected chip) ──────────────────────────────────────────
+  if (s.selectedId) {
+    const a = live[s.selectedId] ?? s.nodePos[s.selectedId];
     if (a) {
       const hx = a.cx + ox;
       const hy = a.cy;
@@ -469,7 +476,7 @@ export function drawScene(s: SceneInput): HitRect[] {
       ctx.fill();
       ctx.stroke();
       // hit is in layout space (hitTest subtracts offset), so store a.cx not hx.
-      hits.push({ id: s.hoveredId, x: a.cx - HANDLE_R, y: a.cy - HANDLE_R, w: HANDLE_R * 2, h: HANDLE_R * 2, handle: true });
+      hits.push({ id: s.selectedId, x: a.cx - HANDLE_R, y: a.cy - HANDLE_R, w: HANDLE_R * 2, h: HANDLE_R * 2, handle: true });
     }
   }
 

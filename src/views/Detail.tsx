@@ -183,12 +183,6 @@ export function Detail() {
         </span>
         <div style={{ flex: 1 }} />
         <button
-          onClick={() => openEdit(node.kind as EditingKind, node.id)}
-          style={{ height: 28, padding: "0 12px", border: "1px solid var(--line)", borderRadius: 7, background: "var(--surface)", color: "var(--ink)", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}
-        >
-          Edit
-        </button>
-        <button
           onClick={() => select(null)}
           style={{ width: 28, height: 28, border: "1px solid var(--line)", borderRadius: 7, background: "var(--surface)", color: "var(--ink-2)", fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
         >
