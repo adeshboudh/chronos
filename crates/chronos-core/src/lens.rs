@@ -11,4 +11,11 @@ pub struct Lens {
     pub name: String,
     pub filters: Filters,
     pub view: String,
+    /// Timeline viewport at save time (days-from-epoch center + days-per-px
+    /// zoom). `None` for lenses saved before this field existed, or saved
+    /// from a non-timeline view.
+    #[serde(default)]
+    pub center_day: Option<f64>,
+    #[serde(default)]
+    pub dpp: Option<f64>,
 }

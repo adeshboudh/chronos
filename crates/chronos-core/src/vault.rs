@@ -391,6 +391,8 @@ mod tests {
             name: name.into(),
             filters: crate::filters::Filters { tags: vec!["ai".into()], entities: vec![], concepts: vec![] },
             view: "timeline".into(),
+            center_day: Some(1000.0),
+            dpp: Some(0.5),
         }
     }
 

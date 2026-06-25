@@ -900,6 +900,8 @@ mod tests {
             name: "india".into(),
             filters: chronos_index::Filters { tags: vec!["politics".into()], entities: vec![], concepts: vec![] },
             view: "timeline".into(),
+            center_day: Some(500.0),
+            dpp: Some(1.0),
         };
         let after_save = lens_save_impl(&h, lens.clone()).unwrap();
         assert_eq!(after_save, vec![lens.clone()]);

@@ -127,9 +127,9 @@ export default function App() {
   const kindPickerRef = useRef<HTMLDivElement>(null);
   const newBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Lens switcher (SD-8.6) — saves/restores the active view. `filters` is
-  // always empty for now: there's no tag/entity/concept FilterBar yet to
-  // populate it from, so a Lens currently captures just the view.
+  // Lens switcher (SD-8.6) — saves/restores the active view + timeline
+  // viewport. `filters` is always empty for now: there's no tag/entity/concept
+  // FilterBar yet to populate it from.
   const { data: lenses } = useLenses();
   const saveLens = useSaveLens();
   const deleteLens = useDeleteLens();
@@ -137,6 +137,22 @@ export default function App() {
   const [savingLensName, setSavingLensName] = useState<string | null>(null);
   const lensPickerRef = useRef<HTMLDivElement>(null);
   const lensBtnRef = useRef<HTMLButtonElement>(null);
+
+  const saveCurrentAsLens = (name: string) => {
+    saveLens.mutate({
+      name,
+      filters: { tags: [], entities: [], concepts: [] },
+      view,
+      center_day: viewport.centerDay,
+      dpp: viewport.dpp,
+    });
+  };
+  const applyLens = (lens: NonNullable<typeof lenses>[number]) => {
+    setView(lens.view as typeof view);
+    if (lens.center_day != null && lens.dpp != null) {
+      setViewport({ centerDay: lens.center_day, dpp: lens.dpp });
+    }
+  };
 
   const closeKindPicker = () => { setShowKindPicker(false); setPickerStep("kind"); };
   const closeLensPicker = () => { setShowLensPicker(false); setSavingLensName(null); };
@@ -299,7 +315,7 @@ export default function App() {
                   {(lenses ?? []).map((lens) => (
                     <div key={lens.name} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                       <button
-                        onClick={() => { setView(lens.view as typeof view); closeLensPicker(); }}
+                        onClick={() => { applyLens(lens); closeLensPicker(); }}
                         style={{
                           flex: 1, display: "flex", alignItems: "center", gap: 8,
                           padding: "7px 10px", border: "none", borderRadius: 7,
@@ -347,7 +363,7 @@ export default function App() {
                           onChange={(e) => setSavingLensName(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" && savingLensName.trim()) {
-                              saveLens.mutate({ name: savingLensName.trim(), filters: { tags: [], entities: [], concepts: [] }, view });
+                              saveCurrentAsLens(savingLensName.trim());
                               closeLensPicker();
                             }
                             if (e.key === "Escape") setSavingLensName(null);
@@ -361,7 +377,7 @@ export default function App() {
                         <button
                           disabled={!savingLensName.trim()}
                           onClick={() => {
-                            saveLens.mutate({ name: savingLensName.trim(), filters: { tags: [], entities: [], concepts: [] }, view });
+                            saveCurrentAsLens(savingLensName.trim());
                             closeLensPicker();
                           }}
                           style={{

@@ -136,7 +136,8 @@ function glyph(ctx: CanvasRenderingContext2D, kind: string, cx: number, cy: numb
     ctx.closePath();
     ctx.fill();
   } else if (kind === "document") {
-    ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
+    roundRect(ctx, cx - s / 2, cy - s / 2, s, s, 2);
+    ctx.fill();
   } else if (kind === "claim" || fuzzy) {
     ctx.translate(cx, cy);
     ctx.rotate(Math.PI / 4);

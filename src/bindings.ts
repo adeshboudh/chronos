@@ -236,7 +236,13 @@ export type GraphNode = { id: string; kind: string; title: string;
 depth: number }
 export type IndexReport = { indexed: number; removed: number; problem_count: number }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
-export type Lens = { name: string; filters: Filters; view: string }
+export type Lens = { name: string; filters: Filters; view: string; 
+/**
+ * Timeline viewport at save time (days-from-epoch center + days-per-px
+ * zoom). `None` for lenses saved before this field existed, or saved
+ * from a non-timeline view.
+ */
+center_day?: number | null; dpp?: number | null }
 /**
  * Typed, annotated edge (§5.6). Field order is the canonical frontmatter order.
  */
