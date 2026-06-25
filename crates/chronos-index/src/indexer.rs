@@ -68,6 +68,17 @@ pub(crate) fn write_file_rows(
     rec: &FileRecord,
 ) -> Result<bool, rusqlite::Error> {
     delete_file_rows(conn, rec.id, rec.rel_path)?;
+    insert_file_rows(conn, rec)
+}
+
+/// Insert-only variant: assumes no existing rows for this id (the caller wiped
+/// the tables). `full_build` uses this — the per-file `delete_file_rows` it
+/// otherwise does is pure waste after the up-front `DELETE FROM ...`, and the
+/// FTS5 delete-by-id scans the whole index each call, making the build O(n²).
+pub(crate) fn insert_file_rows(
+    conn: &Connection,
+    rec: &FileRecord,
+) -> Result<bool, rusqlite::Error> {
     let outcome = parse_node(rec.id, rec.rel_path, rec.content);
     for p in outcome
         .problems
@@ -384,7 +395,7 @@ impl crate::schema::Index {
                 continue;
             }
             let content = fs::read_to_string(&entry.path)?;
-            let made_node = write_file_rows(
+            let made_node = insert_file_rows(
                 &tx,
                 &FileRecord {
                     id: &entry.id,
